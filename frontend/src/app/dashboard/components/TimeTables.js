@@ -1348,8 +1348,8 @@ export default function TimeTables({
   function handleExport() {
     if (exportSchedulesRef.current) {
       const exportClone = exportSchedulesRef.current.cloneNode(true);
-      exportClone.style.width = "100%";
-      exportClone.style.maxWidth = "none";
+      exportClone.style.width = "1092px";
+      exportClone.style.maxWidth = "1092px";
       exportClone.style.margin = "0";
       exportClone.style.padding = "0";
       exportClone.style.background = "#ffffff";
@@ -1367,15 +1367,15 @@ export default function TimeTables({
           border: 1.5px solid #000 !important;
           border-radius: 0 !important;
           box-sizing: border-box !important;
-          width: 100% !important;
-          max-width: 100% !important;
+          width: 1092px !important;
+          max-width: 1092px !important;
           background: #ffffff !important;
           display: flex !important;
           flex-direction: column !important;
           justify-content: space-between !important;
-          min-height: 202mm !important;
-          max-height: 204mm !important;
-          overflow: hidden !important;
+          min-height: 196mm !important;
+          max-height: none !important;
+          overflow: visible !important;
         }
         .export-section-page-break .deped-top-header {
           margin-bottom: 4px !important;
@@ -1582,6 +1582,7 @@ export default function TimeTables({
             useCORS: true,
             logging: false,
             scrollY: 0,
+            windowWidth: 1092,
           },
           jsPDF: {
             unit: "mm",
@@ -1629,16 +1630,19 @@ export default function TimeTables({
               const sh = Math.min(srcCanvas.height - sy, Math.round(rect.height * scaleY));
               if (sh <= 0) return;
               const destY = idx * pxPageHeight;
-              const drawH = Math.min(sh, pxPageHeight);
+              const scaleFit = sh > pxPageHeight ? pxPageHeight / sh : 1;
+              const drawW = Math.round(srcCanvas.width * scaleFit);
+              const drawH = Math.round(sh * scaleFit);
+              const destX = Math.floor((normalizedCanvas.width - drawW) / 2);
               ctx.drawImage(
                 srcCanvas,
                 0,
                 sy,
                 srcCanvas.width,
                 sh,
-                0,
+                destX,
                 destY,
-                normalizedCanvas.width,
+                drawW,
                 drawH
               );
             });
@@ -1821,8 +1825,8 @@ export default function TimeTables({
             justify-content: space-between !important;
             width: 100% !important;
             max-width: 100% !important;
-            min-height: 200mm !important;
-            max-height: 202mm !important;
+            min-height: 196mm !important;
+            max-height: none !important;
             box-sizing: border-box !important;
             page-break-before: auto !important;
             page-break-after: always !important;
@@ -1835,7 +1839,7 @@ export default function TimeTables({
             border: 1.5px solid #000 !important;
             border-radius: 0 !important;
             background: #ffffff !important;
-            overflow: hidden !important;
+            overflow: visible !important;
           }
           .schedule-block:last-child {
             page-break-after: auto !important;

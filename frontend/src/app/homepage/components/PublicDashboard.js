@@ -3,6 +3,7 @@ import { FaChalkboardTeacher, FaTable, FaBars, FaTimes } from "react-icons/fa";
 import FinalTimeTables from './FinalTimeTables';
 import CurrentAssignmentView from './CurrentAssignmentView';
 import { isAdminAuthenticated } from '../../../auth';
+import { subscribeXamppSyncStatus } from '../../../xamppSync';
 
 function getFromStorage(key, fallback) {
   try {
@@ -50,10 +51,13 @@ function navLinkItemStyle(active) {
     border: active ? "1px solid rgba(255,255,255,0.25)" : "1px solid transparent",
     borderRadius: 10,
     padding: "10px 12px",
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: active ? 700 : 500,
     textDecoration: "none",
-    display: "block",
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    whiteSpace: "nowrap",
     cursor: "pointer",
   };
 }
@@ -64,6 +68,12 @@ export default function PublicDashboard() {
     return window.innerWidth <= 860 || (window.innerHeight <= 500 && window.innerWidth <= 1024);
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [syncStatus, setSyncStatus] = useState({ connected: false, engine: "offline" });
+
+  useEffect(() => {
+    const unsub = subscribeXamppSyncStatus((st) => setSyncStatus({ ...st }));
+    return () => unsub();
+  }, []);
 
   useEffect(() => {
     const handleResize = () => {
@@ -224,8 +234,8 @@ export default function PublicDashboard() {
       <aside
         className="turotugma-no-print"
         style={{
-          width: 260,
-          minWidth: 260,
+          width: 272,
+          minWidth: 272,
           height: "100dvh",
           maxHeight: "100vh",
           position: "fixed",
@@ -269,7 +279,8 @@ export default function PublicDashboard() {
             }}
             onClick={() => handleTabChange("current-assignment")}
           >
-            <FaChalkboardTeacher style={{ marginRight: 8 }} /> Current Assignment View
+            <FaChalkboardTeacher style={{ flexShrink: 0 }} />
+            <span>Current Assignment View</span>
           </button>
           <button
             type="button"
@@ -282,10 +293,70 @@ export default function PublicDashboard() {
             }}
             onClick={() => handleTabChange("final-timetables")}
           >
-            <FaTable style={{ marginRight: 8 }} /> Final Time Tables
+            <FaTable style={{ flexShrink: 0 }} />
+            <span>Final Time Tables</span>
           </button>
         </nav>
         <div style={{ marginTop: "auto", paddingTop: 14, borderTop: "1px solid rgba(255,255,255,0.16)", display: "grid", gap: 8 }}>
+          {(() => {
+            const isMysqlSync = syncStatus.connected && syncStatus.engine === "mysql";
+            const isApacheSync = syncStatus.connected && syncStatus.engine !== "mysql";
+            const syncTitle = isMysqlSync
+              ? "Connected to XAMPP MySQL (turotugma_db). All browsers & devices on this LAN share live data."
+              : isApacheSync
+                ? "Connected to XAMPP Apache (File Sync). Start MySQL in XAMPP Control Panel for phpMyAdmin tables."
+                : "XAMPP Apache is offline. Showing data stored locally in this browser.";
+            return (
+              <div
+                title={syncTitle}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "7px 11px",
+                  borderRadius: 9,
+                  background: isMysqlSync
+                    ? "rgba(15, 23, 42, 0.45)"
+                    : isApacheSync
+                      ? "rgba(30, 58, 138, 0.55)"
+                      : "rgba(51, 65, 85, 0.5)",
+                  border: isMysqlSync
+                    ? "1px solid rgba(34, 197, 94, 0.45)"
+                    : isApacheSync
+                      ? "1px solid rgba(96, 165, 250, 0.45)"
+                      : "1px solid rgba(255, 255, 255, 0.18)",
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: "#f8fafc",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                }}
+              >
+                <span
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: "50%",
+                    background: isMysqlSync ? "#22c55e" : isApacheSync ? "#38bdf8" : "#f59e0b",
+                    boxShadow: isMysqlSync
+                      ? "0 0 8px #22c55e"
+                      : isApacheSync
+                        ? "0 0 8px #38bdf8"
+                        : "none",
+                    flexShrink: 0,
+                  }}
+                />
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {isMysqlSync
+                    ? "MySQL Live LAN Sync"
+                    : isApacheSync
+                      ? "Apache File Sync"
+                      : "Local Browser Only"}
+                </span>
+              </div>
+            );
+          })()}
+
           {isAdminAuthenticated() ? (
             <a
               href="/dashboard"
@@ -330,7 +401,7 @@ export default function PublicDashboard() {
           flex: 1,
           minWidth: 0,
           width: "100%",
-          marginLeft: isMobile ? 0 : 260,
+          marginLeft: isMobile ? 0 : 272,
           padding: isMobile ? "16px 12px 72px" : 36,
           boxSizing: "border-box",
         }}

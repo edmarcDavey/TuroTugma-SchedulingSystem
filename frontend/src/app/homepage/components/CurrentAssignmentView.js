@@ -1,4 +1,5 @@
 import React, { useMemo, useEffect, useState } from "react";
+import { computeLiveBellStatus, subscribeTurotugmaSync } from "../publicLiveData";
 
 const SUBJECT_CODE_FALLBACK_NAMES = {
   ENG: "English",
@@ -51,6 +52,13 @@ const SUBJECT_CODE_FALLBACK_NAMES = {
   CSS2: "Computer Systems Servicing 2",
 };
 
+function formatLocalYMD(dt = new Date()) {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, "0");
+  const d = String(dt.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 function formatCleanSubjectName(rawName) {
   if (!rawName || typeof rawName !== "string") return rawName || "";
   const name = rawName.trim();
@@ -69,7 +77,6 @@ function getSubjectName(subjectId, subjectList = [], scheduleSubjects = []) {
     ...(Array.isArray(scheduleSubjects) ? scheduleSubjects : []),
   ];
 
-  // 1. Direct ID or code match
   const direct = combinedList.find(
     (s) =>
       s &&
@@ -84,7 +91,6 @@ function getSubjectName(subjectId, subjectList = [], scheduleSubjects = []) {
     );
   }
 
-  // 2. Parse embedded code from legacy IDs like "SUBJ-VE-19912" or "jhs-ve"
   const rawStr = String(subjectId).trim();
   const subjMatch =
     rawStr.match(/^SUBJ-([A-Z0-9-]+)-\d+$/i) ||
@@ -108,37 +114,50 @@ function getSubjectName(subjectId, subjectList = [], scheduleSubjects = []) {
   return formatCleanSubjectName(rawStr);
 }
 
-function normalizeSections(sectionsRaw) {
+function isLevelAllowedByOffer(scheduleType, offeredLevels = "both") {
+  if (!offeredLevels || offeredLevels === "both") return true;
+  const isShs = String(scheduleType || "").trim().toLowerCase().startsWith("shs");
+  return offeredLevels === "jhs_only" ? !isShs : isShs;
+}
+
+function normalizeSections(sectionsRaw, offeredLevels = "both") {
   if (!sectionsRaw || typeof sectionsRaw !== "object") {
     return [];
   }
-  const jhsList = [7, 8, 9, 10].flatMap((grade) => {
-    const gradeConfig = sectionsRaw?.jhs?.[grade];
-    const entries = Array.isArray(gradeConfig?.sections) ? gradeConfig.sections : [];
-    return entries.map((section, index) => ({
-      id: `jhs-${grade}-${index}`,
-      originalId: section?.id,
-      level: "jhs",
-      grade: Number(grade),
-      name: section?.name || `Grade ${grade} Section ${index + 1}`,
-      classification: section?.classification || "Regular",
-      track: section?.track || "",
-    }));
-  });
 
-  const shsList = [11, 12].flatMap((grade) => {
-    const gradeConfig = sectionsRaw?.shs?.[grade];
-    const entries = Array.isArray(gradeConfig?.sections) ? gradeConfig.sections : [];
-    return entries.map((section, index) => ({
-      id: `shs-${grade}-${index}`,
-      originalId: section?.id,
-      level: "shs",
-      grade: Number(grade),
-      name: section?.name || `Grade ${grade} Section ${index + 1}`,
-      classification: section?.cluster || section?.track || "Academic",
-      track: section?.track || "",
-    }));
-  });
+  const jhsList =
+    offeredLevels === "shs_only"
+      ? []
+      : [7, 8, 9, 10].flatMap((grade) => {
+          const gradeConfig = sectionsRaw?.jhs?.[grade];
+          const entries = Array.isArray(gradeConfig?.sections) ? gradeConfig.sections : [];
+          return entries.map((section, index) => ({
+            id: `jhs-${grade}-${index}`,
+            originalId: section?.id,
+            level: "jhs",
+            grade: Number(grade),
+            name: section?.name || `Grade ${grade} Section ${index + 1}`,
+            classification: section?.classification || "Regular",
+            track: section?.track || "",
+          }));
+        });
+
+  const shsList =
+    offeredLevels === "jhs_only"
+      ? []
+      : [11, 12].flatMap((grade) => {
+          const gradeConfig = sectionsRaw?.shs?.[grade];
+          const entries = Array.isArray(gradeConfig?.sections) ? gradeConfig.sections : [];
+          return entries.map((section, index) => ({
+            id: `shs-${grade}-${index}`,
+            originalId: section?.id,
+            level: "shs",
+            grade: Number(grade),
+            name: section?.name || `Grade ${grade} Section ${index + 1}`,
+            classification: section?.cluster || section?.track || "Academic",
+            track: section?.track || "",
+          }));
+        });
 
   return [...jhsList, ...shsList].sort((left, right) => {
     if (left.grade !== right.grade) return left.grade - right.grade;
@@ -146,27 +165,54 @@ function normalizeSections(sectionsRaw) {
   });
 }
 
-function getAllGrades(sectionList) {
-  return Array.from(new Set(sectionList.map((s) => s.grade))).sort((a, b) => a - b);
+function getAllGrades(sectionList, assignments = []) {
+  const fromSections = sectionList.map((s) => Number(s.grade)).filter(Number.isFinite);
+  const fromRows = assignments.map((a) => Number(a.sectionGrade)).filter(Number.isFinite);
+  return Array.from(new Set([...fromSections, ...fromRows])).sort((a, b) => a - b);
 }
 
-function getActiveSchedulesAndConfig() {
+function getSchoolProfileMeta() {
+  const defaults = {
+    schoolName: "Diadi National High School",
+    academicYear: "2026-2027",
+    activeTerm: "Term 1",
+    offeredLevels: "both",
+  };
+  if (typeof window === "undefined") return defaults;
+  try {
+    const raw = window.localStorage.getItem("turotugma_school_profile");
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) || {};
+    return {
+      schoolName: parsed.schoolName || defaults.schoolName,
+      academicYear: parsed.academicYear || defaults.academicYear,
+      activeTerm: parsed.activeTerm || parsed.jhsTerm || parsed.shsActiveTerm || defaults.activeTerm,
+      offeredLevels: parsed.offeredLevels || defaults.offeredLevels,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function getActivePublishedSchedulesAndConfig(offeredLevels = "both") {
+  if (typeof window === "undefined") {
+    return { schedulesByType: [], config: {}, maxUsedPeriod: 8 };
+  }
   try {
     let liveConfig = {};
-    const cfgRaw = localStorage.getItem("turotugma_schedule_configurations");
+    const cfgRaw = window.localStorage.getItem("turotugma_schedule_configurations");
     if (cfgRaw) {
       liveConfig = JSON.parse(cfgRaw) || {};
     }
 
     const activeSchedules = [];
-
-    // 1. Check Published Schedules first
-    const publishedRaw = localStorage.getItem("turotugma_published_schedules");
+    const publishedRaw = window.localStorage.getItem("turotugma_published_schedules");
     if (publishedRaw) {
       const parsedPub = JSON.parse(publishedRaw);
       if (parsedPub && typeof parsedPub === "object") {
-        Object.values(parsedPub).forEach((item) => {
-          if (item && item.assignments && Object.keys(item.assignments).length > 0) {
+        Object.entries(parsedPub).forEach(([key, item]) => {
+          if (!item || !isLevelAllowedByOffer(item.scheduleType || key, offeredLevels)) return;
+          if (item.assignments && Object.keys(item.assignments).length > 0) {
             activeSchedules.push({
               schedule: item,
               source: "Published",
@@ -177,43 +223,33 @@ function getActiveSchedulesAndConfig() {
       }
     }
 
-    // 2. Also check Drafts if no published schedule exists for a level or if draft is newer
-    const draftsRaw = localStorage.getItem("turotugma_schedule_drafts");
-    if (draftsRaw && activeSchedules.length === 0) {
-      const parsedDrafts = JSON.parse(draftsRaw);
-      if (Array.isArray(parsedDrafts)) {
-        parsedDrafts.forEach((d) => {
-          const sched = d?.schedule || d;
-          if (sched && sched.assignments && Object.keys(sched.assignments).length > 0) {
-            activeSchedules.push({
-              schedule: sched,
-              source: "Active Draft",
-              updatedAt: new Date(d.updatedAt || sched.updatedAt || 0).getTime(),
-            });
-          }
-        });
-      }
-    }
-
     activeSchedules.sort((a, b) => b.updatedAt - a.updatedAt);
 
-    // Keep latest schedule per scheduleType (jhs, shs)
     const byType = new Map();
     activeSchedules.forEach((entry) => {
-      const sType = entry.schedule?.scheduleType || "jhs";
+      const sType = String(entry.schedule?.scheduleType || "jhs").toLowerCase();
       if (!byType.has(sType)) {
         byType.set(sType, entry);
       }
     });
 
-    const primaryEntry = activeSchedules[0] || null;
-    const jhsConfig =
+    const primaryEntry =
+      (offeredLevels !== "shs_only" ? byType.get("jhs") : null) ||
+      byType.get("shs") ||
+      activeSchedules[0] ||
+      null;
+
+    const preferredKey = offeredLevels === "shs_only" ? "shs" : "jhs";
+    const levelConfig =
+      primaryEntry?.schedule?.config?.[preferredKey] ||
+      primaryEntry?.schedule?.scheduleConfig?.[preferredKey] ||
       primaryEntry?.schedule?.config?.jhs ||
-      primaryEntry?.schedule?.scheduleConfig?.jhs ||
+      primaryEntry?.schedule?.config?.shs ||
+      liveConfig?.[preferredKey] ||
       liveConfig?.jhs ||
+      liveConfig?.shs ||
       {};
 
-    // Calculate the exact maximum period count actually used in the active published schedule(s)
     let maxUsedPeriod = 0;
     Array.from(byType.values()).forEach(({ schedule: sched }) => {
       if (!sched) return;
@@ -246,57 +282,48 @@ function getActiveSchedulesAndConfig() {
 
     return {
       schedulesByType: Array.from(byType.values()),
-      primarySchedule: primaryEntry?.schedule || null,
-      scheduleSource: primaryEntry?.source || "Published",
-      config: jhsConfig,
+      config: levelConfig,
       maxUsedPeriod: maxUsedPeriod > 0 ? maxUsedPeriod : 8,
     };
   } catch {
-    return { schedulesByType: [], primarySchedule: null, scheduleSource: "Published", config: {}, maxUsedPeriod: 8 };
+    return { schedulesByType: [], config: {}, maxUsedPeriod: 8 };
   }
 }
 
-/**
- * Builds the accurate daily bell schedule (periods + breaks) from the published schedule's actual used periods
- */
-function buildBellScheduleForDay(jhsConfig, dayName = "Monday", maxUsedPeriod = 8) {
-  const dayAssignments = jhsConfig?.dayAssignments || {};
-  const shortenedDays = Array.isArray(jhsConfig?.shortenedDays) ? jhsConfig.shortenedDays : ["Friday"];
+function buildBellScheduleForDay(levelConfig = {}, dayName = "Monday", fallbackMaxPeriod = 8) {
+  const dayAssignments = levelConfig?.dayAssignments || {};
+  const shortenedDays = Array.isArray(levelConfig?.shortenedDays) ? levelConfig.shortenedDays : ["Friday"];
   const isShortened =
     dayAssignments[dayName] === "shortened" ||
     (!dayAssignments[dayName] && shortenedDays.includes(dayName));
 
   const sessionCfg = isShortened
-    ? jhsConfig?.sessions?.shortened || {}
-    : jhsConfig?.sessions?.regular || {};
+    ? levelConfig?.sessions?.shortened || {}
+    : levelConfig?.sessions?.regular || {};
 
   const duration = Number(
     sessionCfg.duration ||
-      (isShortened ? jhsConfig?.periodMinutes?.shortened : jhsConfig?.periodMinutes?.regular) ||
+      (isShortened ? levelConfig?.periodMinutes?.shortened : levelConfig?.periodMinutes?.regular) ||
       (isShortened ? 45 : 60)
   );
 
-  // Strictly bound the period count to the actual periods used in the published schedule (e.g. 8 periods)
+  // Respect the selected day's configured period count first (e.g. Friday shortened = 6 periods)
+  const configuredCount = Number(
+    sessionCfg.manualPeriodCount ||
+      (isShortened ? (levelConfig?.periods?.shortened || levelConfig?.periods?.special) : levelConfig?.periods?.regular)
+  );
   const count = Math.max(
     1,
-    Math.min(
-      12,
-      Number(maxUsedPeriod) ||
-        Number(
-          sessionCfg.manualPeriodCount ||
-            (isShortened ? (jhsConfig?.periods?.shortened || jhsConfig?.periods?.special) : jhsConfig?.periods?.regular) ||
-            8
-        )
-    )
+    Math.min(12, Number.isFinite(configuredCount) && configuredCount > 0 ? configuredCount : Number(fallbackMaxPeriod) || 8)
   );
 
-  const breaks = sessionCfg.breaks || jhsConfig?.breaks || {
+  const breaks = sessionCfg.breaks || levelConfig?.breaks || {
     morning: { enabled: true, duration: isShortened ? 15 : 20, afterPeriod: 2 },
     lunch: { enabled: true, duration: isShortened ? 50 : 60, afterPeriod: 4 },
     afternoon: { enabled: !isShortened, duration: 10, afterPeriod: 6 },
   };
 
-  const startStr = jhsConfig?.schoolStartTime || "07:30";
+  const startStr = levelConfig?.schoolStartTime || "07:30";
   const [startH, startM] = startStr.split(":").map(Number);
   let cursorMins = (Number.isFinite(startH) ? startH : 7) * 60 + (Number.isFinite(startM) ? startM : 30);
 
@@ -322,7 +349,7 @@ function buildBellScheduleForDay(jhsConfig, dayName = "Monday", maxUsedPeriod = 
     const pEnd = cursorMins + duration;
     periods.push({
       periodNum: p,
-      label: `JHS-P${p}`,
+      label: `P${p}`,
       start: minsTo24(pStart),
       end: minsTo24(pEnd),
       start12: minsTo12(pStart),
@@ -358,8 +385,9 @@ function buildBellScheduleForDay(jhsConfig, dayName = "Monday", maxUsedPeriod = 
 }
 
 function getFacultyList() {
+  if (typeof window === "undefined") return [];
   try {
-    const raw = localStorage.getItem("turotugma_faculty");
+    const raw = window.localStorage.getItem("turotugma_faculty");
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -368,11 +396,74 @@ function getFacultyList() {
   }
 }
 
+function safeJsonObject(key) {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function selectControlStyle(width = "100%") {
+  return {
+    width,
+    height: 36,
+    boxSizing: "border-box",
+    fontSize: 13,
+    padding: "0 28px 0 10px",
+    borderRadius: 9,
+    border: "1px solid #cfd7ef",
+    color: "#1f2c6f",
+    backgroundColor: "#ffffff",
+    fontWeight: 600,
+    outline: "none",
+    appearance: "none",
+    backgroundImage:
+      "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E\")",
+    backgroundRepeat: "no-repeat",
+    backgroundPosition: "right 10px center",
+    backgroundSize: "12px 12px",
+    cursor: "pointer",
+  };
+}
+
+function renderPersonAvatar(size = 36, isAlert = false) {
+  const iconSize = Math.round(size * 0.48);
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        width: size,
+        height: size,
+        borderRadius: "50%",
+        background: isAlert ? "#fee2e2" : "#eef2ff",
+        color: isAlert ? "#991b1b" : "#1f2c6f",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+      }}
+    >
+      <svg
+        width={iconSize}
+        height={iconSize}
+        viewBox="0 0 24 24"
+        fill="currentColor"
+      >
+        <path d="M12 12c2.76 0 5-2.24 5-5s-2.24-5-5-5-5 2.24-5 5 2.24 5 5 5zm0 2c-3.33 0-10 1.67-10 5v2h20v-2c0-3.33-6.67-5-10-5z" />
+      </svg>
+    </span>
+  );
+}
+
 export default function CurrentAssignmentView() {
   const [searchTerm, setSearchTerm] = useState("");
   const [gradeFilter, setGradeFilter] = useState("all");
   const [selectedDay, setSelectedDay] = useState("live"); // "live" | "Monday" .. "Friday"
-  const [selectedPeriodIdx, setSelectedPeriodIdx] = useState(-1); // -1 means Current Period
+  const [selectedPeriodIdx, setSelectedPeriodIdx] = useState(-1); // -1 means Live / Preview Period
   const [sortBy, setSortBy] = useState("section"); // "section" | "teacher" | "subject"
   const [sortDir, setSortDir] = useState("asc"); // "asc" | "desc"
   const [syncToken, setSyncToken] = useState(0);
@@ -389,23 +480,13 @@ export default function CurrentAssignmentView() {
 
   useEffect(() => {
     const handleSync = () => setSyncToken((prev) => prev + 1);
-    window.addEventListener("storage", handleSync);
-    window.addEventListener("focus", handleSync);
-    window.addEventListener("turotugma:schedule-updated", handleSync);
-    window.addEventListener("turotugma:config-updated", handleSync);
-    window.addEventListener("turotugma:faculty-updated", handleSync);
-    window.addEventListener("turotugma_subjects_updated", handleSync);
-    window.addEventListener("turotugma:sections-updated", handleSync);
-    window.addEventListener("turotugma:xampp-remote-update", handleSync);
+    const unsubShared = subscribeTurotugmaSync(handleSync);
+    window.addEventListener("turotugma:pinch-hit-updated", handleSync);
+    window.addEventListener("turotugma_pinch_hit_updated", handleSync);
     return () => {
-      window.removeEventListener("storage", handleSync);
-      window.removeEventListener("focus", handleSync);
-      window.removeEventListener("turotugma:schedule-updated", handleSync);
-      window.removeEventListener("turotugma:config-updated", handleSync);
-      window.removeEventListener("turotugma:faculty-updated", handleSync);
-      window.removeEventListener("turotugma_subjects_updated", handleSync);
-      window.removeEventListener("turotugma:sections-updated", handleSync);
-      window.removeEventListener("turotugma:xampp-remote-update", handleSync);
+      unsubShared();
+      window.removeEventListener("turotugma:pinch-hit-updated", handleSync);
+      window.removeEventListener("turotugma_pinch_hit_updated", handleSync);
     };
   }, []);
 
@@ -416,23 +497,25 @@ export default function CurrentAssignmentView() {
     return () => clearInterval(timer);
   }, []);
 
-  const { schedulesByType, scheduleSource, config, maxUsedPeriod } = useMemo(getActiveSchedulesAndConfig, [syncToken]);
+  const profileMeta = useMemo(getSchoolProfileMeta, [syncToken]);
+  const offeredLevels = profileMeta.offeredLevels || "both";
+
+  const { schedulesByType, config, maxUsedPeriod } = useMemo(
+    () => getActivePublishedSchedulesAndConfig(offeredLevels),
+    [offeredLevels, syncToken]
+  );
   const facultyList = useMemo(getFacultyList, [syncToken]);
 
-  const sectionsRaw = useMemo(() => {
-    try {
-      const raw = localStorage.getItem("turotugma_sections_created");
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
-  }, [syncToken]);
+  const sectionsRaw = useMemo(() => safeJsonObject("turotugma_sections_created"), [syncToken]);
+  const pinchHitMap = useMemo(() => safeJsonObject("turotugma_pinch_hit_assignments"), [syncToken]);
+  const absencesMap = useMemo(() => safeJsonObject("turotugma_pinch_hit_absences"), [syncToken]);
 
-  const sectionList = useMemo(() => normalizeSections(sectionsRaw), [sectionsRaw]);
+  const sectionList = useMemo(() => normalizeSections(sectionsRaw, offeredLevels), [sectionsRaw, offeredLevels]);
 
   const subjectList = useMemo(() => {
+    if (typeof window === "undefined") return [];
     try {
-      const raw = localStorage.getItem("turotugma_subjects");
+      const raw = window.localStorage.getItem("turotugma_subjects");
       return raw ? JSON.parse(raw) : [];
     } catch {
       return [];
@@ -441,6 +524,7 @@ export default function CurrentAssignmentView() {
 
   const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const todayName = dayNames[now.getDay()];
+  const todayYMD = formatLocalYMD(now);
   const liveSchoolDay = todayName === "Saturday" || todayName === "Sunday" ? "Monday" : todayName;
   const activeDay = selectedDay === "live" ? liveSchoolDay : selectedDay;
 
@@ -449,47 +533,63 @@ export default function CurrentAssignmentView() {
     [config, activeDay, maxUsedPeriod]
   );
 
-  // Determine current period or break slot index from clock time for default selector behavior
-  const liveTimeStatus = useMemo(() => {
-    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const liveBellStatus = useMemo(
+    () => computeLiveBellStatus(now, periods, breakSlots),
+    [now, periods, breakSlots]
+  );
 
-    for (let i = 0; i < periods.length; i++) {
-      if (nowMinutes >= periods[i].startMins && nowMinutes < periods[i].endMins) {
-        return {
-          periodIdx: i,
-        };
-      }
-    }
-
-    for (let b = 0; b < breakSlots.length; b++) {
-      if (nowMinutes >= breakSlots[b].startMins && nowMinutes < breakSlots[b].endMins) {
-        const fallbackIdx = Math.min(periods.length - 1, Math.max(0, breakSlots[b].afterPeriod - 1));
-        return {
-          periodIdx: fallbackIdx,
-        };
-      }
-    }
-
-    return {
-      periodIdx: 0,
-    };
-  }, [now, periods, breakSlots]);
+  const livePeriodIndex = useMemo(() => {
+    const idx = periods.findIndex((p) => p.periodNum === liveBellStatus.displayPeriodNum);
+    return idx >= 0 ? idx : 0;
+  }, [periods, liveBellStatus.displayPeriodNum]);
 
   const effectivePeriodIdx =
-    selectedPeriodIdx === -1 ? liveTimeStatus.periodIdx : Math.min(periods.length - 1, selectedPeriodIdx);
-  const targetPeriod = effectivePeriodIdx + 1;
+    selectedPeriodIdx === -1 ? livePeriodIndex : Math.min(Math.max(0, periods.length - 1), selectedPeriodIdx);
+  const targetPeriod = periods[effectivePeriodIdx]?.periodNum || effectivePeriodIdx + 1;
   const activePeriodObj = periods[effectivePeriodIdx] || null;
+  const isViewingToday = todayName === activeDay && todayName !== "Saturday" && todayName !== "Sunday";
 
-  // Build scheduled assignments and unassigned teacher list strictly from the selected day and period
-  const { currentAssignments, availableTeachers, totalAvailableCount } = useMemo(() => {
+  const { currentAssignments, allLevelAssignmentsCount, availableTeachers, totalAvailableCount, substituteCount } = useMemo(() => {
     if (!schedulesByType || schedulesByType.length === 0 || targetPeriod < 1) {
-      return { currentAssignments: [], availableTeachers: [], totalAvailableCount: 0 };
+      return {
+        currentAssignments: [],
+        allLevelAssignmentsCount: 0,
+        availableTeachers: [],
+        totalAvailableCount: 0,
+        substituteCount: 0,
+      };
+    }
+
+    // Build today's active absences & substitute overrides for (todayYMD, targetPeriod)
+    const absentKeysToday = new Set();
+    const subByAbsentKey = new Map();
+    if (isViewingToday) {
+      Object.values(absencesMap || {}).forEach((abs) => {
+        if (!abs || String(abs.date || "") !== todayYMD) return;
+        const fromP = Number(abs.fromPeriod) || 1;
+        const toP = Number(abs.toPeriod) || 12;
+        if (targetPeriod < fromP || targetPeriod > toP) return;
+        [abs.teacherId, abs.teacherName].forEach((val) => {
+          const norm = String(val || "").trim().toLowerCase();
+          if (norm) absentKeysToday.add(norm);
+        });
+      });
+
+      Object.values(pinchHitMap || {}).forEach((entry) => {
+        if (!entry || String(entry.date || "") !== todayYMD || Number(entry.period) !== targetPeriod) return;
+        if (!entry.substituteTeacherId) return;
+        [entry.absentTeacherId, entry.absentTeacherName].forEach((val) => {
+          const norm = String(val || "").trim().toLowerCase();
+          if (norm) {
+            subByAbsentKey.set(norm, entry);
+            absentKeysToday.add(norm);
+          }
+        });
+      });
     }
 
     const matched = [];
-    // Track seen teacherIds in this exact (activeDay, targetPeriod) so a teacher does not duplicate within displayed rows
-    const seenTeachersInPeriod = new Set();
-    // Track all teachers assigned during (activeDay, targetPeriod) across all sections/grades before UI filtering
+    const seenAssignmentKeys = new Set();
     const assignedTeacherKeys = new Set();
 
     const recordAssignedTeacher = (rawTeacherId, fallbackName = "") => {
@@ -511,21 +611,41 @@ export default function CurrentAssignmentView() {
       return matchedTeacher;
     };
 
+    const resolveTeacherDisplayName = (teacherId, fallbackName = "") => {
+      const tObj = recordAssignedTeacher(teacherId, fallbackName);
+      return tObj ? tObj.name || tObj.teacherName || tObj.fullName : fallbackName || "Assigned Teacher";
+    };
+
+    const resolveSubstituteForTeacher = (teacherId, teacherName) => {
+      if (!isViewingToday) return null;
+      const byId = teacherId ? subByAbsentKey.get(String(teacherId).trim().toLowerCase()) : null;
+      if (byId) return byId;
+      const byName = teacherName ? subByAbsentKey.get(String(teacherName).trim().toLowerCase()) : null;
+      return byName || null;
+    };
+
+    const isTeacherAbsentNow = (teacherId, teacherName) => {
+      if (!isViewingToday) return false;
+      const k1 = teacherId ? String(teacherId).trim().toLowerCase() : "";
+      const k2 = teacherName ? String(teacherName).trim().toLowerCase() : "";
+      return (k1 && absentKeysToday.has(k1)) || (k2 && absentKeysToday.has(k2));
+    };
+
     schedulesByType.forEach(({ schedule: sched }) => {
       if (!sched || !sched.assignments) return;
       const assign = sched.assignments;
       const slotList = Array.isArray(sched.slots) ? sched.slots : [];
-      const sById = new Map(slotList.map((s) => [s.id, s]));
+      const sById = new Map(slotList.map((s) => [String(s.id), s]));
       const schedSubjects = Array.isArray(sched.subjects) ? sched.subjects : [];
       const schedSections = Array.isArray(sched.sections) ? sched.sections : [];
 
       Object.entries(assign).forEach(([key, assignment]) => {
         const hasBreakouts = Array.isArray(assignment?.breakoutAssignments) && assignment.breakoutAssignments.length > 0;
         if (!assignment || (!assignment.teacherId && !hasBreakouts)) return;
-        const parts = key.split("|");
-        if (parts.length < 2) return;
-        const sectionId = parts[0];
-        const slotId = parts[1];
+        const pipeIdx = key.indexOf("|");
+        if (pipeIdx <= 0) return;
+        const sectionId = key.slice(0, pipeIdx);
+        const slotId = key.slice(pipeIdx + 1);
 
         const slot = sById.get(slotId);
         let day = slot?.day || "";
@@ -553,6 +673,9 @@ export default function CurrentAssignmentView() {
 
         const rawSecName = section ? section.name || section.sectionName : sectionId;
         const secGrade = section ? Number(section.grade) : undefined;
+        if (offeredLevels === "jhs_only" && Number.isFinite(secGrade) && secGrade >= 11) return;
+        if (offeredLevels === "shs_only" && Number.isFinite(secGrade) && secGrade <= 10) return;
+
         const cleanSecBase = secGrade
           ? String(rawSecName || "")
               .trim()
@@ -560,7 +683,7 @@ export default function CurrentAssignmentView() {
           : String(rawSecName || "").trim();
         const displaySecName =
           secGrade && cleanSecBase
-            ? `Grade ${secGrade} - ${cleanSecBase}`
+            ? `Grade ${secGrade} – ${cleanSecBase}`
             : String(rawSecName || sectionId);
 
         const subject = getSubjectName(
@@ -569,9 +692,8 @@ export default function CurrentAssignmentView() {
           schedSubjects
         );
 
-        // Always record primary and co-teachers as assigned for this period before display deduplication
         if (assignment.teacherId) {
-          recordAssignedTeacher(assignment.teacherId);
+          recordAssignedTeacher(assignment.teacherId, assignment.teacherName || "");
         }
         if (Array.isArray(assignment.coTeacherIds)) {
           assignment.coTeacherIds.forEach((coId) => {
@@ -579,39 +701,50 @@ export default function CurrentAssignmentView() {
           });
         }
 
-        // If multi-teacher breakout (e.g. SPA Specialization), list each stream teacher cleanly
-        if (hasBreakouts) {
-          assignment.breakoutAssignments.forEach((b) => {
-            if (!b?.teacherId) return;
-            const tObj = recordAssignedTeacher(b.teacherId, b.teacherName || "");
-            if (seenTeachersInPeriod.has(b.teacherId)) return;
-            seenTeachersInPeriod.add(b.teacherId);
+        const pushAssignmentRow = (rawTeacherId, fallbackName, subjLabel, rowSuffix) => {
+          const baseTeacherName = resolveTeacherDisplayName(rawTeacherId, fallbackName);
+          const subOverride = resolveSubstituteForTeacher(rawTeacherId, baseTeacherName);
+          const isSubstitute = Boolean(subOverride?.substituteTeacherId);
+          const displayTeacherName = isSubstitute
+            ? resolveTeacherDisplayName(subOverride.substituteTeacherId, subOverride.substituteTeacherName || "Substitute Teacher")
+            : baseTeacherName;
+          const isAbsentUncovered = !isSubstitute && isTeacherAbsentNow(rawTeacherId, baseTeacherName);
 
-            matched.push({
-              cellKey: `${key}-${b.teacherId}`,
-              teacherName: tObj ? tObj.name || tObj.teacherName : b.teacherName || "Assigned Teacher",
-              sectionName: displaySecName,
-              sectionGrade: Number.isFinite(secGrade) ? secGrade : undefined,
-              subject: `${subject} (${b.stream})`,
-            });
+          const dedupeKey = `${sectionId}|${rowSuffix}`;
+          if (seenAssignmentKeys.has(dedupeKey)) return;
+          seenAssignmentKeys.add(dedupeKey);
+
+          matched.push({
+            cellKey: `${key}-${rowSuffix}`,
+            teacherName: displayTeacherName,
+            originalTeacherName: isSubstitute ? baseTeacherName : "",
+            isSubstitute,
+            isAbsentUncovered,
+            sectionName: displaySecName,
+            sectionBaseName: cleanSecBase || String(rawSecName || sectionId),
+            sectionClassification: String(section?.classification || "").trim(),
+            sectionGrade: Number.isFinite(secGrade) ? secGrade : undefined,
+            subject: subjLabel || "Assigned Subject",
+          });
+        };
+
+        if (hasBreakouts) {
+          assignment.breakoutAssignments.forEach((b, bIdx) => {
+            if (!b?.teacherId && !b?.teacherName) return;
+            pushAssignmentRow(
+              b.teacherId,
+              b.teacherName,
+              `${subject}${b.stream ? ` (${b.stream})` : ""}`,
+              `${b.teacherId || bIdx}`
+            );
           });
           return;
         }
 
-        if (!assignment.teacherId || seenTeachersInPeriod.has(assignment.teacherId)) {
+        if (!assignment.teacherId && !assignment.teacherName) {
           return;
         }
-        seenTeachersInPeriod.add(assignment.teacherId);
-
-        const teacher = recordAssignedTeacher(assignment.teacherId);
-
-        matched.push({
-          cellKey: `${key}-${assignment.teacherId}`,
-          teacherName: teacher ? teacher.name || teacher.teacherName : "Assigned Teacher",
-          sectionName: displaySecName,
-          sectionGrade: Number.isFinite(secGrade) ? secGrade : undefined,
-          subject: subject || "Assigned Subject",
-        });
+        pushAssignmentRow(assignment.teacherId, assignment.teacherName, subject, String(assignment.teacherId || "0"));
       });
     });
 
@@ -646,6 +779,7 @@ export default function CurrentAssignmentView() {
         (row) =>
           (row.sectionName && row.sectionName.toLowerCase().includes(trimmedSearch)) ||
           (row.teacherName && row.teacherName.toLowerCase().includes(trimmedSearch)) ||
+          (row.originalTeacherName && row.originalTeacherName.toLowerCase().includes(trimmedSearch)) ||
           (row.subject && row.subject.toLowerCase().includes(trimmedSearch))
       );
     }
@@ -659,15 +793,17 @@ export default function CurrentAssignmentView() {
     facultyList.forEach((f) => {
       if (!f) return;
       const statusLower = String(f.status || "Active").trim().toLowerCase();
-      if (statusLower === "inactive" || f.archived === true) return;
+      if (statusLower === "inactive" || f.archived === true || f.active === false) return;
 
-      if (publishedLevels.size > 0) {
-        const rawGrades = f.gradeLevelAssignments ?? f.gradeLevels;
-        const gradeText = Array.isArray(rawGrades) ? rawGrades.join(" ") : String(rawGrades || "");
-        const gradeNums = (gradeText.match(/\b(7|8|9|10|11|12)\b/g) || []).map(Number);
-        if (gradeNums.length > 0) {
-          const hasJhs = gradeNums.some((g) => g >= 7 && g <= 10);
-          const hasShs = gradeNums.some((g) => g >= 11 && g <= 12);
+      const rawGrades = f.gradeLevelAssignments ?? f.gradeLevels;
+      const gradeText = Array.isArray(rawGrades) ? rawGrades.join(" ") : String(rawGrades || "");
+      const gradeNums = (gradeText.match(/\b(7|8|9|10|11|12)\b/g) || []).map(Number);
+      if (gradeNums.length > 0) {
+        const hasJhs = gradeNums.some((g) => g >= 7 && g <= 10);
+        const hasShs = gradeNums.some((g) => g >= 11 && g <= 12);
+        if (offeredLevels === "jhs_only" && !hasJhs) return;
+        if (offeredLevels === "shs_only" && !hasShs) return;
+        if (publishedLevels.size > 0) {
           const matchesLevel =
             (publishedLevels.has("jhs") && hasJhs) ||
             (publishedLevels.has("shs") && hasShs);
@@ -681,34 +817,47 @@ export default function CurrentAssignmentView() {
       const keysToCheck = [f.id, f.employeeId, f.name, f.teacherName]
         .map((v) => String(v || "").trim().toLowerCase())
         .filter(Boolean);
-      if (keysToCheck.some((k) => assignedTeacherKeys.has(k))) return;
+      if (keysToCheck.some((k) => assignedTeacherKeys.has(k) || absentKeysToday.has(k))) return;
 
       const normName = teacherName.toLowerCase();
       if (seenAvailableNames.has(normName)) return;
       seenAvailableNames.add(normName);
 
+      const deptLabel = String(f.department || f.major || f.specialization || "").trim();
       allUnassignedTeachers.push({
         key: f.id || f.employeeId || normName,
         teacherName,
+        deptLabel,
       });
     });
 
     allUnassignedTeachers.sort((a, b) => a.teacherName.localeCompare(b.teacherName));
 
     const filteredAvailableTeachers = trimmedSearch
-      ? allUnassignedTeachers.filter((t) => t.teacherName.toLowerCase().includes(trimmedSearch))
+      ? allUnassignedTeachers.filter(
+          (t) =>
+            t.teacherName.toLowerCase().includes(trimmedSearch) ||
+            (t.deptLabel && t.deptLabel.toLowerCase().includes(trimmedSearch))
+        )
       : allUnassignedTeachers;
 
     return {
       currentAssignments: rows,
+      allLevelAssignmentsCount: matched.length,
       availableTeachers: filteredAvailableTeachers,
       totalAvailableCount: allUnassignedTeachers.length,
+      substituteCount: rows.filter((r) => r.isSubstitute).length,
     };
   }, [
     schedulesByType,
     facultyList,
     sectionList,
     subjectList,
+    absencesMap,
+    pinchHitMap,
+    offeredLevels,
+    isViewingToday,
+    todayYMD,
     activeDay,
     targetPeriod,
     gradeFilter,
@@ -717,6 +866,17 @@ export default function CurrentAssignmentView() {
     sortDir,
   ]);
 
+  const availableGrades = useMemo(
+    () => getAllGrades(sectionList, currentAssignments),
+    [sectionList, currentAssignments]
+  );
+
+  useEffect(() => {
+    if (gradeFilter !== "all" && !availableGrades.some((g) => String(g) === String(gradeFilter))) {
+      setGradeFilter("all");
+    }
+  }, [availableGrades, gradeFilter]);
+
   const ord = (n) => {
     if (n % 10 === 1 && n % 100 !== 11) return `${n}st`;
     if (n % 10 === 2 && n % 100 !== 12) return `${n}nd`;
@@ -724,225 +884,276 @@ export default function CurrentAssignmentView() {
     return `${n}th`;
   };
 
-  const sortLabel =
-    sortBy === "teacher" ? "Assigned Teacher" : sortBy === "subject" ? "Subject" : "Section";
-
   const renderSortIndicator = (field) => {
     if (sortBy !== field) return "";
     return sortDir === "asc" ? " ▲" : " ▼";
   };
 
-  const getHeaderCellStyle = (field, width) => ({
-    width,
-    padding: "8px 12px",
-    fontSize: 11,
-    fontWeight: 800,
-    textTransform: "uppercase",
-    letterSpacing: "0.05em",
-    color: sortBy === field ? "#1f2c6f" : "#475569",
-    background: "#f4f6fc",
-    borderBottom: "1px solid #dce3f2",
-    textAlign: "left",
-    cursor: "pointer",
-    userSelect: "none",
-    whiteSpace: "nowrap",
-  });
+  const getSortChipStyle = (field) => {
+    const active = sortBy === field;
+    return {
+      border: active ? "1px solid #c7d2fe" : "1px solid #e2e8f0",
+      background: active ? "#eef2ff" : "#ffffff",
+      color: active ? "#1f2c6f" : "#64748b",
+      borderRadius: 7,
+      padding: "4px 9px",
+      fontSize: 11.5,
+      fontWeight: 700,
+      cursor: "pointer",
+      whiteSpace: "nowrap",
+      userSelect: "none",
+    };
+  };
+
+  const isCustomFilterActive =
+    selectedDay !== "live" || selectedPeriodIdx !== -1 || gradeFilter !== "all" || searchTerm.trim() !== "";
+
+  const handleResetToLive = () => {
+    setSelectedDay("live");
+    setSelectedPeriodIdx(-1);
+    setGradeFilter("all");
+    setSearchTerm("");
+  };
+
+  const bellBadgeColors =
+    liveBellStatus.statusMode === "period"
+      ? { bg: "#ecfdf5", border: "#a7f3d0", color: "#065f46", dot: "#10b981" }
+      : liveBellStatus.statusMode === "break"
+      ? { bg: "#fffbeb", border: "#fde68a", color: "#92400e", dot: "#f59e0b" }
+      : { bg: "#f1f5f9", border: "#cbd5e1", color: "#475569", dot: "#64748b" };
 
   return (
     <div style={{ padding: 0 }}>
-      <h1 style={{ margin: 0, color: "#1f2c6f", fontSize: 28, fontWeight: 700 }}>
-        Current Assignment View
-      </h1>
-      <p style={{ margin: "6px 0 18px", color: "#5b6787", fontSize: 13.5, maxWidth: 920 }}>
-        Scheduled teaching assignments by day and period based on the latest published timetable.
-      </p>
-
-      <div style={{ padding: "4px 0" }}>
-        {/* Filter & Sort Controls Bar */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "flex-end",
-            justifyContent: "space-between",
-            gap: 12,
-            marginBottom: 12,
-            flexWrap: "wrap",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "flex-end", gap: 10, flexWrap: "wrap" }}>
-            {/* Day Selector */}
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
-              <label style={{ color: "#5b6787", fontWeight: 700, fontSize: 12.5, marginBottom: 4 }}>
-                Day
-              </label>
-              <select
-                value={selectedDay}
-                onChange={(e) => setSelectedDay(e.target.value)}
-                style={{
-                  width: 175,
-                  fontSize: 13.5,
-                  padding: "7px 10px",
-                  borderRadius: 8,
-                  border: "1.2px solid #e5eaf4",
-                  color: "#25326f",
-                  background: "#f8faff",
-                  fontWeight: 600,
-                  outline: "none",
-                }}
-              >
-                <option value="live">Today ({liveSchoolDay})</option>
-                <option value="Monday">Monday</option>
-                <option value="Tuesday">Tuesday</option>
-                <option value="Wednesday">Wednesday</option>
-                <option value="Thursday">Thursday</option>
-                <option value="Friday">Friday</option>
-              </select>
-            </div>
-
-            {/* Period Selector */}
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
-              <label style={{ color: "#5b6787", fontWeight: 700, fontSize: 12.5, marginBottom: 4 }}>
-                Period
-              </label>
-              <select
-                value={selectedPeriodIdx}
-                onChange={(e) => setSelectedPeriodIdx(Number(e.target.value))}
-                style={{
-                  width: 245,
-                  fontSize: 13.5,
-                  padding: "7px 10px",
-                  borderRadius: 8,
-                  border: "1.2px solid #e5eaf4",
-                  color: "#25326f",
-                  background: "#f8faff",
-                  fontWeight: 600,
-                  outline: "none",
-                }}
-              >
-                <option value={-1}>
-                  Current Period ({ord(liveTimeStatus.periodIdx + 1)} Period)
-                </option>
-                {periods.map((p, idx) => (
-                  <option key={p.label} value={idx}>
-                    {ord(idx + 1)} Period ({p.start12} - {p.end12})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Grade Filter */}
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
-              <label style={{ color: "#5b6787", fontWeight: 700, fontSize: 12.5, marginBottom: 4 }}>
-                Grade
-              </label>
-              <select
-                value={gradeFilter}
-                onChange={(e) => setGradeFilter(e.target.value)}
-                style={{
-                  width: 125,
-                  fontSize: 13.5,
-                  padding: "7px 10px",
-                  borderRadius: 8,
-                  border: "1.2px solid #e5eaf4",
-                  color: "#25326f",
-                  background: "#f8faff",
-                  fontWeight: 600,
-                  outline: "none",
-                }}
-              >
-                <option value="all">All Grades</option>
-                {getAllGrades(sectionList).map((g) => (
-                  <option key={g} value={g}>
-                    Grade {g}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Sort By Selector */}
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
-              <label style={{ color: "#5b6787", fontWeight: 700, fontSize: 12.5, marginBottom: 4 }}>
-                Sort By
-              </label>
-              <select
-                value={sortBy}
-                onChange={(e) => {
-                  setSortBy(e.target.value);
-                  setSortDir("asc");
-                }}
-                style={{
-                  width: 165,
-                  fontSize: 13.5,
-                  padding: "7px 10px",
-                  borderRadius: 8,
-                  border: "1.2px solid #e5eaf4",
-                  color: "#25326f",
-                  background: "#f8faff",
-                  fontWeight: 600,
-                  outline: "none",
-                }}
-              >
-                <option value="section">Section</option>
-                <option value="teacher">Assigned Teacher</option>
-                <option value="subject">Subject</option>
-              </select>
-            </div>
-
-            {/* Search Bar */}
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
-              <label style={{ color: "#5b6787", fontWeight: 700, fontSize: 12.5, marginBottom: 4 }}>
-                Search
-              </label>
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search section, teacher, subject..."
-                style={{
-                  width: 230,
-                  fontSize: 13.5,
-                  padding: "7px 10px",
-                  borderRadius: 8,
-                  border: "1.2px solid #e5eaf4",
-                  color: "#25326f",
-                  background: "#f8faff",
-                  fontWeight: 500,
-                  outline: "none",
-                }}
-              />
-            </div>
-          </div>
-
-          {/* Reference Clock Display */}
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginLeft: "auto" }}>
-            <span
-              style={{
-                color: "#25326f",
-                fontSize: 13.5,
-                fontWeight: 700,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                fontFamily: "monospace",
-                background: "#f8faff",
-                borderRadius: 8,
-                padding: "7px 11px",
-                border: "1px solid #e5eaf4",
-                height: 36,
-                boxSizing: "border-box",
-              }}
-            >
-              <svg width="15" height="15" viewBox="0 0 20 20" fill="none">
-                <circle cx="10" cy="10" r="9" stroke="#3B4197" strokeWidth="2" fill="none" />
-                <rect x="9.2" y="4" width="1.6" height="7" rx="0.8" fill="#3B4197" />
-                <rect x="10.8" y="10.2" width="1.6" height="5" rx="0.8" transform="rotate(90 10.8 10.2)" fill="#3B4197" />
-              </svg>
-              {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-            </span>
-          </div>
+      {/* Unified Header Matching Admin UI */}
+      <div
+        style={{
+          marginBottom: 16,
+          display: "flex",
+          alignItems: "flex-start",
+          justifyContent: "space-between",
+          gap: 14,
+          flexWrap: "wrap",
+        }}
+      >
+        <div>
+          <h1 style={{ margin: 0, color: "#1f2c6f", fontSize: 30, fontWeight: 700 }}>
+            Current Assignment View
+          </h1>
+          <p style={{ margin: "6px 0 0", color: "#5b6787", fontSize: 14 }}>
+            {profileMeta.schoolName} • Live class &amp; teacher monitoring from the published timetable.
+          </p>
         </div>
 
-        {/* Period & Sort Summary Strip */}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+          <span
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              fontSize: 12,
+              fontWeight: 700,
+              color: bellBadgeColors.color,
+              background: bellBadgeColors.bg,
+              border: `1px solid ${bellBadgeColors.border}`,
+              borderRadius: 999,
+              padding: "5px 11px",
+              whiteSpace: "nowrap",
+            }}
+            title={liveBellStatus.subtitle}
+          >
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: "50%",
+                background: bellBadgeColors.dot,
+                display: "inline-block",
+              }}
+            />
+            {liveBellStatus.badgeLabel}
+          </span>
+          <span
+            style={{
+              fontSize: 12,
+              fontWeight: 700,
+              color: "#3B4197",
+              background: "#eef2ff",
+              border: "1px solid #c7d2fe",
+              borderRadius: 999,
+              padding: "5px 11px",
+              whiteSpace: "nowrap",
+            }}
+          >
+            S.Y. {String(profileMeta.academicYear).replace("-", "–")} • {profileMeta.activeTerm}
+          </span>
+        </div>
+      </div>
+
+      {/* Filter Card Container Matching Admin Controls */}
+      <div
+        style={{
+          background: "#ffffff",
+          border: "1px solid #e3e7ef",
+          borderRadius: 14,
+          padding: 14,
+          marginBottom: 14,
+          display: "flex",
+          alignItems: "flex-end",
+          justifyContent: "space-between",
+          gap: 10,
+          flexWrap: "wrap",
+        }}
+      >
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "minmax(145px, 1fr) minmax(225px, 1.5fr) minmax(115px, 0.8fr) minmax(195px, 1.4fr)",
+            gap: 10,
+            flex: 1,
+            minWidth: 260,
+          }}
+        >
+          <label style={{ display: "grid", gap: 5 }}>
+            <span style={{ color: "#475569", fontWeight: 600, fontSize: 12 }}>Day</span>
+            <select
+              value={selectedDay}
+              onChange={(e) => setSelectedDay(e.target.value)}
+              style={selectControlStyle()}
+            >
+              <option value="live">
+                {todayName === "Saturday" || todayName === "Sunday"
+                  ? `Next School Day (${liveSchoolDay})`
+                  : `Today (${liveSchoolDay})`}
+              </option>
+              <option value="Monday">Monday</option>
+              <option value="Tuesday">Tuesday</option>
+              <option value="Wednesday">Wednesday</option>
+              <option value="Thursday">Thursday</option>
+              <option value="Friday">Friday</option>
+            </select>
+          </label>
+
+          <label style={{ display: "grid", gap: 5 }}>
+            <span style={{ color: "#475569", fontWeight: 600, fontSize: 12 }}>Period</span>
+            <select
+              value={selectedPeriodIdx}
+              onChange={(e) => setSelectedPeriodIdx(Number(e.target.value))}
+              style={selectControlStyle()}
+            >
+              <option value={-1}>
+                {liveBellStatus.isLiveSession
+                  ? `Live Now (${ord(periods[livePeriodIndex]?.periodNum || 1)} Period)`
+                  : `Default Preview (${ord(periods[livePeriodIndex]?.periodNum || 1)} Period)`}
+              </option>
+              {periods.map((p, idx) => (
+                <option key={p.label} value={idx}>
+                  {ord(p.periodNum)} Period ({p.start12} – {p.end12})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label style={{ display: "grid", gap: 5 }}>
+            <span style={{ color: "#475569", fontWeight: 600, fontSize: 12 }}>Grade</span>
+            <select
+              value={gradeFilter}
+              onChange={(e) => setGradeFilter(e.target.value)}
+              style={selectControlStyle()}
+            >
+              <option value="all">All Grades</option>
+              {availableGrades.map((g) => (
+                <option key={g} value={g}>
+                  Grade {g}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label style={{ display: "grid", gap: 5 }}>
+            <span style={{ color: "#475569", fontWeight: 600, fontSize: 12 }}>Search</span>
+            <input
+              type="search"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Section, teacher, subject..."
+              style={{
+                width: "100%",
+                height: 36,
+                boxSizing: "border-box",
+                fontSize: 13,
+                padding: "0 10px",
+                borderRadius: 9,
+                border: "1px solid #cfd7ef",
+                color: "#1f2c6f",
+                background: "#ffffff",
+                fontWeight: 500,
+                outline: "none",
+              }}
+            />
+          </label>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {isCustomFilterActive ? (
+            <button
+              type="button"
+              onClick={handleResetToLive}
+              style={{
+                height: 36,
+                padding: "0 12px",
+                borderRadius: 9,
+                border: "1px solid #c7d2fe",
+                background: "#eef2ff",
+                color: "#3B4197",
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+              title="Return to Today's current period and clear filters"
+            >
+              Back to Live
+            </button>
+          ) : null}
+
+          <span
+            style={{
+              color: "#1f2c6f",
+              fontSize: 13,
+              fontWeight: 700,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              fontFamily: "monospace",
+              background: "#f8faff",
+              borderRadius: 9,
+              padding: "0 11px",
+              border: "1px solid #dce3f2",
+              height: 36,
+              boxSizing: "border-box",
+              whiteSpace: "nowrap",
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none">
+              <circle cx="10" cy="10" r="9" stroke="#3B4197" strokeWidth="2" fill="none" />
+              <rect x="9.2" y="4" width="1.6" height="7" rx="0.8" fill="#3B4197" />
+              <rect x="10.8" y="10.2" width="1.6" height="5" rx="0.8" transform="rotate(90 10.8 10.2)" fill="#3B4197" />
+            </svg>
+            {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+          </span>
+        </div>
+      </div>
+
+      {/* Scheduled Assignments List */}
+      <div
+        style={{
+          border: "1px solid #e3e7ef",
+          background: "#ffffff",
+          borderRadius: 14,
+          overflow: "hidden",
+        }}
+      >
+        {/* Calm Header Summary + Sort Controls */}
         <div
           style={{
             display: "flex",
@@ -950,184 +1161,298 @@ export default function CurrentAssignmentView() {
             justifyContent: "space-between",
             flexWrap: "wrap",
             gap: 10,
-            padding: "8px 14px",
-            marginBottom: 12,
-            borderRadius: 8,
-            background: "#eef2ff",
-            border: "1px solid #c7d2fe",
-            color: "#1e3a8a",
-            fontSize: 12.5,
-            fontWeight: 600,
+            padding: "11px 18px",
+            background: "#f8fafc",
+            borderBottom: "1px solid #e3e7ef",
           }}
         >
-          <span>
-            <strong>{activeDay}</strong> • <strong>{ord(targetPeriod)} Period</strong>{" "}
-            {activePeriodObj ? `(${activePeriodObj.start12} - ${activePeriodObj.end12})` : ""}
-            {isShortened ? " • Shortened Session" : " • Regular Session"} •{" "}
-            {scheduleSource === "Published" ? "Published Timetable" : scheduleSource}
-          </span>
-          <span style={{ color: "#3B4197", fontWeight: 700 }}>
-            {currentAssignments.length} Scheduled Assignment{currentAssignments.length === 1 ? "" : "s"} •{" "}
-            {totalAvailableCount} Available Teacher{totalAvailableCount === 1 ? "" : "s"} • Sorted by{" "}
-            {sortLabel}
-          </span>
-        </div>
-
-        {/* High-Density Scheduled Assignments Table */}
-        <div
-          style={{
-            border: "1px solid #dce3f2",
-            background: "#ffffff",
-            borderRadius: 10,
-            overflowX: "auto",
-          }}
-        >
-          {currentAssignments.length === 0 ? (
-            <div
-              style={{
-                textAlign: "center",
-                padding: 20,
-                color: "#64748b",
-                background: "#f8fafc",
-                fontSize: 13,
-                fontWeight: 600,
-              }}
-            >
-              No matching scheduled assignments found for {activeDay} • {ord(targetPeriod)} Period.
-            </div>
-          ) : (
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead>
-                <tr>
-                  <th onClick={() => handleHeaderSort("section")} style={getHeaderCellStyle("section", "28%")}>
-                    Section{renderSortIndicator("section")}
-                  </th>
-                  <th onClick={() => handleHeaderSort("teacher")} style={getHeaderCellStyle("teacher", "34%")}>
-                    Assigned Teacher{renderSortIndicator("teacher")}
-                  </th>
-                  <th onClick={() => handleHeaderSort("subject")} style={getHeaderCellStyle("subject", "38%")}>
-                    Subject{renderSortIndicator("subject")}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {currentAssignments.map((row, idx) => (
-                  <tr
-                    key={`${row.cellKey}-${idx}`}
-                    style={{
-                      background: idx % 2 === 1 ? "#fafbfe" : "#ffffff",
-                    }}
-                  >
-                    <td
-                      style={{
-                        padding: "6px 12px",
-                        fontSize: 13,
-                        lineHeight: 1.3,
-                        fontWeight: 700,
-                        color: "#1f2c6f",
-                        borderBottom: "1px solid #eef2f8",
-                      }}
-                    >
-                      {row.sectionName}
-                    </td>
-                    <td
-                      style={{
-                        padding: "6px 12px",
-                        fontSize: 13,
-                        lineHeight: 1.3,
-                        fontWeight: 600,
-                        color: "#1e293b",
-                        borderBottom: "1px solid #eef2f8",
-                      }}
-                    >
-                      {row.teacherName}
-                    </td>
-                    <td
-                      style={{
-                        padding: "6px 12px",
-                        fontSize: 13,
-                        lineHeight: 1.3,
-                        fontWeight: 500,
-                        color: "#334155",
-                        borderBottom: "1px solid #eef2f8",
-                      }}
-                    >
-                      {row.subject}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-
-        {/* Available Teachers (No Assignment This Period) */}
-        <div
-          style={{
-            marginTop: 18,
-            border: "1px solid #dce3f2",
-            borderRadius: 10,
-            background: "#ffffff",
-            overflow: "hidden",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: 8,
-              padding: "9px 14px",
-              background: "#f4f6fc",
-              borderBottom: "1px solid #dce3f2",
-            }}
-          >
-            <h2 style={{ margin: 0, fontSize: 13.5, fontWeight: 700, color: "#1f2c6f" }}>
-              Available Teachers (No Assignment This Period)
-            </h2>
-            <span style={{ fontSize: 12, fontWeight: 700, color: "#475569" }}>
-              {availableTeachers.length}
-              {searchTerm.trim() ? ` of ${totalAvailableCount}` : ""} Teacher
-              {availableTeachers.length === 1 ? "" : "s"} • Schedule-based
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 13.5, fontWeight: 700, color: "#1f2c6f" }}>
+              {activeDay} • {ord(targetPeriod)} Period
+            </span>
+            {activePeriodObj ? (
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: "#475569" }}>
+                ({activePeriodObj.start12} – {activePeriodObj.end12})
+              </span>
+            ) : null}
+            <span style={{ fontSize: 12, color: "#64748b", fontWeight: 500 }}>
+              •{" "}
+              {selectedDay === "live" && selectedPeriodIdx === -1 && !liveBellStatus.isLiveSession
+                ? liveBellStatus.subtitle
+                : `${isShortened ? "Shortened Session" : "Regular Session"} • ${
+                    schedulesByType.length > 0 ? "Published Timetable" : "No Published Timetable"
+                  }`}
             </span>
           </div>
 
-          {!schedulesByType || schedulesByType.length === 0 ? (
-            <div style={{ padding: "14px 16px", fontSize: 13, color: "#64748b", fontWeight: 500 }}>
-              No published timetable available to determine unassigned teachers.
-            </div>
-          ) : availableTeachers.length === 0 ? (
-            <div style={{ padding: "14px 16px", fontSize: 13, color: "#64748b", fontWeight: 500 }}>
-              {searchTerm.trim()
-                ? `No unassigned teachers match "${searchTerm.trim()}".`
-                : "All teachers are scheduled for this period."}
-            </div>
-          ) : (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
-              }}
-            >
-              {availableTeachers.map((teacher) => (
-                <div
-                  key={teacher.key}
-                  style={{
-                    padding: "6px 12px",
-                    fontSize: 13,
-                    fontWeight: 500,
-                    color: "#1e293b",
-                    borderBottom: "1px solid #eef2f8",
-                    borderRight: "1px solid #f1f5f9",
-                  }}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: "#475569" }}>
+              {currentAssignments.length}
+              {currentAssignments.length !== allLevelAssignmentsCount ? ` / ${allLevelAssignmentsCount}` : ""} Class
+              {currentAssignments.length === 1 ? "" : "es"} • {totalAvailableCount} Free Teacher
+              {totalAvailableCount === 1 ? "" : "s"}
+            </span>
+            {substituteCount > 0 ? (
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  padding: "2px 8px",
+                  borderRadius: 999,
+                  background: "#dcfce7",
+                  color: "#166534",
+                  border: "1px solid #bbf7d0",
+                }}
+              >
+                {substituteCount} Sub
+              </span>
+            ) : null}
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 4, marginLeft: 4 }}>
+              <span style={{ fontSize: 11.5, fontWeight: 600, color: "#64748b", marginRight: 2 }}>Sort:</span>
+              {[
+                { key: "teacher", label: "Teacher" },
+                { key: "subject", label: "Subject" },
+                { key: "section", label: "Section" },
+              ].map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => handleHeaderSort(opt.key)}
+                  style={getSortChipStyle(opt.key)}
                 >
-                  {teacher.teacherName}
-                </div>
+                  {opt.label}
+                  {renderSortIndicator(opt.key)}
+                </button>
               ))}
             </div>
-          )}
+          </div>
         </div>
+
+        {schedulesByType.length === 0 ? (
+          <div
+            style={{
+              textAlign: "center",
+              padding: "28px 20px",
+              color: "#64748b",
+              background: "#ffffff",
+              fontSize: 13.5,
+              fontWeight: 600,
+            }}
+          >
+            No published timetable yet for the current academic configuration. Ask an administrator to publish a schedule in{" "}
+            <strong>Schedule Generator</strong>.
+          </div>
+        ) : currentAssignments.length === 0 ? (
+          <div
+            style={{
+              textAlign: "center",
+              padding: "24px 20px",
+              color: "#64748b",
+              background: "#ffffff",
+              fontSize: 13,
+              fontWeight: 600,
+            }}
+          >
+            No matching scheduled assignments found for {activeDay} • {ord(targetPeriod)} Period.
+          </div>
+        ) : (
+          <div>
+            {currentAssignments.map((row, idx) => {
+              const isSpecialProgram =
+                row.sectionClassification &&
+                row.sectionClassification.toLowerCase() !== "regular";
+              return (
+                <div
+                  key={`${row.cellKey}-${idx}`}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    padding: "12px 18px",
+                    background: row.isAbsentUncovered ? "#fef2f2" : "#ffffff",
+                    borderBottom: idx === currentAssignments.length - 1 ? "none" : "1px solid #eef2f8",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                    {renderPersonAvatar(36, row.isAbsentUncovered)}
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span
+                          style={{
+                            fontSize: 14,
+                            fontWeight: 700,
+                            color: "#0f172a",
+                            lineHeight: 1.3,
+                          }}
+                        >
+                          {row.teacherName}
+                        </span>
+                        {row.isSubstitute ? (
+                          <span
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              padding: "1px 7px",
+                              borderRadius: 999,
+                              background: "#dcfce7",
+                              color: "#166534",
+                              border: "1px solid #bbf7d0",
+                            }}
+                            title={`Covering for ${row.originalTeacherName}`}
+                          >
+                            Sub for {row.originalTeacherName}
+                          </span>
+                        ) : null}
+                        {row.isAbsentUncovered ? (
+                          <span
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              padding: "1px 7px",
+                              borderRadius: 999,
+                              background: "#fee2e2",
+                              color: "#991b1b",
+                              border: "1px solid #fca5a5",
+                            }}
+                          >
+                            Absent • Needs Sub
+                          </span>
+                        ) : null}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: 500,
+                          color: "#64748b",
+                          marginTop: 2,
+                        }}
+                      >
+                        {row.subject}
+                      </div>
+                    </div>
+                  </div>
+
+                  <span
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      padding: "5px 13px",
+                      borderRadius: 999,
+                      background: "#eef2ff",
+                      color: "#24326d",
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {row.sectionName}
+                    {isSpecialProgram ? ` (${row.sectionClassification})` : ""}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Available Teachers (No Assignment This Period) */}
+      <div
+        style={{
+          marginTop: 16,
+          border: "1px solid #e3e7ef",
+          borderRadius: 14,
+          background: "#ffffff",
+          overflow: "hidden",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 8,
+            padding: "11px 18px",
+            background: "#f8fafc",
+            borderBottom: "1px solid #e3e7ef",
+          }}
+        >
+          <h2 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: "#1f2c6f" }}>
+            Available Teachers (Free This Period)
+          </h2>
+          <span style={{ fontSize: 12, fontWeight: 700, color: "#475569" }}>
+            {availableTeachers.length}
+            {searchTerm.trim() ? ` of ${totalAvailableCount}` : ""} Teacher
+            {availableTeachers.length === 1 ? "" : "s"}
+            {isViewingToday ? " • Excludes Today's Absences" : " • Schedule-based"}
+          </span>
+        </div>
+
+        {!schedulesByType || schedulesByType.length === 0 ? (
+          <div style={{ padding: "14px 16px", fontSize: 13, color: "#64748b", fontWeight: 500 }}>
+            No published timetable available to determine unassigned teachers.
+          </div>
+        ) : availableTeachers.length === 0 ? (
+          <div style={{ padding: "14px 16px", fontSize: 13, color: "#64748b", fontWeight: 500 }}>
+            {searchTerm.trim()
+              ? `No available teachers match "${searchTerm.trim()}".`
+              : "All active teachers are scheduled or marked absent for this period."}
+          </div>
+        ) : (
+          <div
+            style={{
+              padding: 12,
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(235px, 1fr))",
+              gap: 8,
+            }}
+          >
+            {availableTeachers.map((teacher) => (
+              <div
+                key={teacher.key}
+                style={{
+                  padding: "8px 11px",
+                  borderRadius: 10,
+                  border: "1px solid #e2e8f0",
+                  background: "#f8fafc",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 9,
+                }}
+              >
+                {renderPersonAvatar(30, false)}
+                <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
+                  <span
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: "#1e293b",
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                    }}
+                  >
+                    {teacher.teacherName}
+                  </span>
+                  {teacher.deptLabel ? (
+                    <span
+                      style={{
+                        fontSize: 11,
+                        color: "#64748b",
+                        fontWeight: 500,
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {teacher.deptLabel}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

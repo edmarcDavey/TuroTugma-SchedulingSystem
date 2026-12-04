@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>TUROTUGMA: A Scheduling System for Teaching Faculty Subject Load Management for Diadi National High School</title>
+  <style>
+    @page {
+      size: letter;
+      margin: 0.72in 0.72in 0.72in 0.72in;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      color: #000000;
+      font-family: "Times New Roman", Times, serif;
+      font-size: 9pt;
+      line-height: 1.24;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .paper-header {
+      width: 100%;
+      text-align: center;
+      margin-bottom: 14pt;
+    }
+
+    .paper-title {
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 16.5pt;
+      font-weight: 700;
+      line-height: 1.18;
+      margin: 0 auto 14pt auto;
+      max-width: 96%;
+      color: #000000;
+    }
+
+    .authors-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10pt;
+      width: 100%;
+      margin: 0 auto 4pt auto;
+      font-family: Arial, Helvetica, sans-serif;
+      text-align: center;
+    }
+
+    .author-block {
+      font-size: 8.8pt;
+      line-height: 1.28;
+    }
+
+    .author-name {
+      font-size: 10.2pt;
+      font-weight: 400;
+      margin-bottom: 1pt;
+    }
+
+    .author-affil,
+    .author-city,
+    .author-phone,
+    .author-email {
+      font-size: 8.7pt;
+    }
+
+    .two-col-body {
+      column-count: 2;
+      column-gap: 0.28in;
+      column-fill: balance;
+      text-align: justify;
+      hyphens: auto;
+    }
+
+    h2 {
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 10.2pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      text-align: left;
+      margin: 9pt 0 3.5pt 0;
+      break-after: avoid;
+      page-break-after: avoid;
+      letter-spacing: 0.01em;
+    }
+
+    .two-col-body > h2:first-child {
+      margin-top: 0;
+    }
+
+    h3 {
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 9pt;
+      font-weight: 700;
+      text-align: left;
+      margin: 6.5pt 0 2pt 0;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+
+    h4 {
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 8.6pt;
+      font-weight: 700;
+      text-align: left;
+      margin: 5pt 0 1.5pt 0;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+
+    p {
+      margin: 0 0 4.2pt 0;
+      orphans: 2;
+      widows: 2;
+    }
+
+    ul, ol {
+      margin: 2pt 0 4.5pt 0;
+      padding-left: 13pt;
+    }
+
+    li {
+      margin-bottom: 2pt;
+    }
+
+    .keywords-p {
+      text-align: left;
+      margin-bottom: 5pt;
+    }
+
+    .table-wrap {
+      margin: 6pt 0 7pt 0;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .table-caption {
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 8pt;
+      font-weight: 700;
+      text-align: left;
+      margin-bottom: 2.5pt;
+      color: #000000;
+    }
+
+    table.acm-table {
+      width: 100%;
+      border-collapse: collapse;
+      border-top: 1.2pt solid #000000;
+      border-bottom: 1.2pt solid #000000;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 7.4pt;
+      line-height: 1.18;
+      text-align: left;
+    }
+
+    table.acm-table th {
+      font-weight: 700;
+      padding: 3pt 4pt;
+      border-bottom: 0.75pt solid #000000;
+      vertical-align: top;
+    }
+
+    table.acm-table td {
+      padding: 2.6pt 4pt;
+      vertical-align: top;
+      border-bottom: 0.35pt solid #d1d5db;
+    }
+
+    table.acm-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .ref-item {
+      padding-left: 16pt;
+      text-indent: -16pt;
+      text-align: left;
+      font-size: 8.3pt;
+      line-height: 1.2;
+      margin-bottom: 3.2pt;
+      overflow-wrap: anywhere;
+    }
+
+    .doi-link {
+      color: #000000;
+      text-decoration: underline;
+    }
+
+    code {
+      font-family: "Consolas", "Courier New", monospace;
+      font-size: 7.8pt;
+    }
+  </style>
+</head>
+<body>
+
+  <header class="paper-header">
+    <h1 class="paper-title">
+      TUROTUGMA: A Scheduling System for Teaching Faculty<br />
+      Subject Load Management for Diadi National High School
+    </h1>
+    <div class="authors-grid">
+      <div class="author-block">
+        <div class="author-name">Edmarc Dave T. Estayan</div>
+        <div class="author-affil">University of the Cordilleras</div>
+        <div class="author-city">Baguio City, Philippines</div>
+        <div class="author-phone">+639435504729</div>
+        <div class="author-email">edmarcdavey@gmail.com</div>
+      </div>
+      <div class="author-block">
+        <div class="author-name">Nonnie Lee M. Naag</div>
+        <div class="author-affil">University of the Cordilleras</div>
+        <div class="author-city">Baguio City, Philippines</div>
+        <div class="author-phone">+63905665765</div>
+        <div class="author-email">naagnonnielee@gmail.com</div>
+      </div>
+      <div class="author-block">
+        <div class="author-name">Stephen B. Teope</div>
+        <div class="author-affil">University of the Cordilleras</div>
+        <div class="author-city">Baguio City, Philippines</div>
+        <div class="author-phone">+639272661370</div>
+        <div class="author-email">teopestephen3@gmail.com</div>
+      </div>
+    </div>
+  </header>
+
+  <main class="two-col-body">
+    <h2>Abstract</h2>
+    <p>
+      TUROTUGMA is a web-based scheduling and teaching faculty subject-load management system developed for Diadi National High School, primarily supporting Junior High School (Grades 7–10) timetabling under the Philippine Department of Education (DepEd) MATATAG Curriculum, with configurable extensibility for Senior High School (Grades 11–12). Manual timetable preparation across dozens of sections and faculty members frequently causes overlapping teacher assignments, uneven teaching loads, and delays when faculty availability or daily absences occur. To address these constraints, TUROTUGMA integrates an executive analytics dashboard, institutional profile and bell-schedule configurator, section and subject catalogs, faculty qualification and workload records, a six-pass deterministic Constraint Satisfaction Problem (CSP) heuristic schedule generator, an 11-rule live conflict evaluator, a seven-strategy automated conflict repair engine, manual inline cell overrides, and a 100-point Pinch-Hit Substitute Teacher Finder. The scheduler balances teaching loads under DepEd Order No. 005, s. 2024 (including 5-hour Class Adviser and 4-hour Major Ancillary credits) and supports multi-teacher breakout streams under DepEd Order No. 021, s. 2019. Built with a React 18 frontend, an offline-first browser synchronization bridge, and a PHP/Laravel backend backed by XAMPP MySQL with automatic JSON failover, TUROTUGMA executes timetable generation in sub-second time on local hardware while synchronizing across campus devices. An unauthenticated public portal enables faculty, students, and parents to view live ongoing classes and official published timetables without exposing internal drafts.
+    </p>
+
+    <h2>Keywords</h2>
+    <p class="keywords-p">
+      teacher scheduling; subject-load management; constraint satisfaction; DepEd MATATAG curriculum; timetable optimization; substitute teacher allocation; web-based system.
+    </p>
+
+    <h2>1. Introduction</h2>
+    <p>
+      Preparing a secondary school master timetable requires coordinating teachers, subjects, sections, curricular meeting quotas, and bell-schedule time slots without violating institutional or statutory constraints. In Philippine Junior High Schools such as Diadi National High School, each section must receive its mandated weekly periods across core and specialized programs—Regular, Special Program in Science, Technology, and Engineering (SP-STEM), Special Program in the Arts (SPA), and Special Program in Journalism (SPJ)—while ensuring that no teacher is double-booked, unavailable periods are honored, and teaching contact hours conform to Republic Act 4670 and DepEd Order No. 005, s. 2024 [5].
+    </p>
+    <p>
+      Managing these interdependent rules manually via spreadsheets often requires weeks of iterative checking and leaves schedules fragile whenever teacher assignments, advisory designations, or daily absences change. Furthermore, conventional timetabling scripts rarely support day-to-day operational disruptions such as short-notice teacher absences, nor do they generate signature-ready DepEd Classroom Programs and Individual Teacher’s Programs.
+    </p>
+    <p>
+      TUROTUGMA: A Scheduling System for Teaching Faculty Subject Load Management for Diadi National High School addresses both annual master scheduling and daily faculty deployment in a unified web platform. The system consolidates school profile rules, section classifications, curriculum workloads, and faculty qualifications; applies a multi-pass CSP heuristic solver with consolidated plantilla load balancing; provides real-time conflict detection and automated repair; and extends daily utility through a 100-point Pinch-Hit Substitute Finder and an unauthenticated public portal. This paper presents the literature context, methodology, architectural framework, implemented features, and operational verification of TUROTUGMA.
+    </p>
+
+    <h2>2. Review of Literature</h2>
+    <p>
+      School timetabling is a well-established combinatorial optimization problem characterized by strict hard constraints, such as eliminating simultaneous teacher or class assignments, alongside soft pedagogical preferences for balanced daily distribution [3, 4]. Prior work specifically targeting Junior High School timetabling demonstrates that modeling fixed curriculum quotas, teacher availability, and subject-specific restrictions requires structured constraint handling beyond ad-hoc manual placement [1].
+    </p>
+    <p>
+      Recent algorithmic research has explored metaheuristics and hyper-heuristics, such as iterated local search, to construct feasible Junior High School timetables efficiently [2]. Comprehensive surveys of educational timetabling note that while exact solvers and heuristic search algorithms achieve strong theoretical benchmarks, real-world adoption depends heavily on problem-specific constraint modeling, interactive human-in-the-loop adjustment, and responsiveness to dynamic schedule disruptions [3, 4].
+    </p>
+    <p>
+      In the Philippine public secondary school context, automated scheduling must additionally enforce statutory workload policies—most notably DepEd Order No. 005, s. 2024, which caps actual classroom teaching at 30 hours per week (6 hours per day) and grants workload relief credits for Class Advisers and ancillary coordinators [5]—as well as specialized curriculum structures and co-teaching breakouts outlined in DepEd Order No. 021, s. 2019 [6]. Existing generic school timetabling tools rarely encode these localized DepEd rules, produce official District and Schools Division Office (SDO) signatory layouts, or support daily substitute allocation under reliable offline-first local network conditions. TUROTUGMA bridges this gap by combining deterministic CSP heuristics, automated multi-strategy repair, DepEd-compliant reporting, and local-network MySQL synchronization.
+    </p>
+
+    <h2>3. Methodology</h2>
+    <p>
+      The study followed an iterative software engineering and User-Centered Design (UCD) methodology tailored to the operational workflows of Diadi National High School, aligning algorithmic constraints with DepEd policies and faculty feedback.
+    </p>
+
+    <h3>3.1 Population</h3>
+    <p>
+      The target population at Diadi National High School consists of two user groups. Primary (account-based) users comprise the designated school scheduler or administrator appointed by the school principal (or an authorized faculty member acting as timetable coordinator), who authenticates to manage institutional setup, faculty loads, schedule generation, draft versions, publication, and substitute designations. Secondary (non-account) users comprise teaching faculty members, students, and parents, who access the read-only Public Portal without logging in to view live class assignments and officially published section or teacher timetables.
+    </p>
+
+    <h3>3.2 Research Design and Data Gathering</h3>
+    <p>
+      Requirement elicitation and design validation combined faculty consultations, curriculum and workload policy analysis, and survey-assisted prototype evaluations at Diadi National High School. Teaching faculty reviewed multiple early prototype iterations across core workflows—faculty profiling, automated schedule generation, manual cell editing, and substitute assignment—and provided qualitative usability feedback. Findings from each round directly guided refinements to form layouts, plain-English conflict diagnostics, DepEd signatory previews, and substitute scoring transparency.
+    </p>
+
+    <h3>3.3 System Design and Development</h3>
+    <p>
+      TUROTUGMA was engineered using a hybrid offline-first architecture suited for Philippine school campuses with intermittent internet connectivity. The presentation and algorithmic layer is built as a React 18 single-page application that executes the six-pass schedule generator, 11-rule conflict evaluator, seven-strategy auto-fix engine, Chart.js analytics, SheetJS spreadsheet parsing, and client-side PDF rendering directly in the browser for sub-second responsiveness.
+    </p>
+    <p>
+      To support persistent multi-device sharing over campus Wi-Fi or local area networks (LAN), a synchronization bridge intercepts browser <code>localStorage</code> updates with an 80 ms write debounce and replicates state via HTTP JSON to a PHP PDO backend connected to XAMPP MySQL (<code>turotugma_db</code>), alongside a Laravel 12 web application layer providing binary download routing (<code>/export-download</code>) and relational schema definitions. Connected clients poll server version metadata every 2.5 seconds for live updates, while the PHP endpoint maintains relational mirror tables and an automatic file-locked JSON fallback if the MySQL service is stopped.
+    </p>
+
+    <h3>3.4 Testing and Evaluation</h3>
+    <p>
+      Evaluation combined iterative user testing with Diadi National High School teaching faculty and structured functional stress testing. Usability sessions verified navigation clarity across master data setup, automated generation, manual overrides, and public viewing. Technical verification tested the solver and conflict-repair engine against deliberate fault injections—including forced teacher double-bookings, reserved slot intrusions (e.g., displacing Monday Period 1 Homeroom Guidance), same-day subject duplicates, unavailable-period assignments, and curricular capacity overloads—as well as multi-browser LAN synchronization and MySQL-to-JSON failover recovery.
+    </p>
+
+    <h3>3.5 Software Development Tools</h3>
+    <p>
+      The verified development and runtime stack comprises React 18 (HTML5, CSS3, ES6+ JavaScript), Chart.js (<code>react-chartjs-2</code>) for analytics visualization, SheetJS (<code>xlsx</code>) for Excel/CSV import and export, <code>html2pdf.js</code> for paginated PDF generation, PHP 8.2 and Laravel 12 for backend services and migrations, MySQL via XAMPP (Apache, MariaDB/MySQL, and phpMyAdmin) for relational storage, Node.js/npm for frontend tooling, Visual Studio Code as the integrated development environment, Figma for UI prototyping, and GitHub for version control.
+    </p>
+
+    <h2>4. Findings of the Study</h2>
+    <p>
+      This section details the verified data requirements, architectural framework, implemented system modules, and operational validation results derived from the completed TUROTUGMA codebase.
+    </p>
+
+    <h3>4.1 Information Requirements of the System</h3>
+    <p>
+      TUROTUGMA organizes scheduling data into six structured domains: (1) <em>School Profile and Bell Configurations</em>, capturing school name, School ID, offered levels, operating hours, Regular vs. Shortened session days, period durations, ordered break intervals, official DepEd seals, and JHS/SHS signatory rosters; (2) <em>Section Records</em>, storing grade level, section name, naming theme, program classification (Regular, SP-STEM, SPA, SPJ, or SHS tracks), and Class Adviser; (3) <em>Subject Records</em>, maintaining subject code, title, school level, grade level, subject type, weekly meeting quota, daily minutes, program exclusivity scope, and single-teacher or multi-teacher breakout stream definitions; (4) <em>Faculty Records</em>, storing employee credentials, qualifications, ancillary duties, grade authorizations, unavailable periods, and computed load metrics; (5) <em>Timetable Assignments and Versions</em>, separating up to 10 rolling internal drafts from official published schedules; and (6) <em>Pinch-Hit Absence and Substitution Logs</em>, recording date ranges, absence reasons, substitute assignments, and cancellation history. Room and building assignments are intentionally excluded to match Diadi National High School’s section-based home-room scheduling workflow.
+    </p>
+
+    <h3>4.2 Architectural Framework</h3>
+    <p>
+      TUROTUGMA implements a three-tier hybrid offline-first architecture separating user interaction and constraint solving from local synchronization and MySQL persistence (Table 1). Authentication is isolated per browser session via <code>sessionStorage</code> and excluded from network replication so an administrator session on one workstation never authenticates public browsers on the same campus network.
+    </p>
+
+    <div class="table-wrap">
+      <div class="table-caption">Table 1. TUROTUGMA Hybrid System Architecture and Technology Stack</div>
+      <table class="acm-table">
+        <thead>
+          <tr>
+            <th style="width: 24%;">Layer</th>
+            <th style="width: 34%;">Technologies</th>
+            <th style="width: 42%;">Primary Responsibilities</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Presentation &amp; Client Solver</strong></td>
+            <td>React 18, CSS3, Chart.js, SheetJS (<code>xlsx</code>), <code>html2pdf.js</code></td>
+            <td>Admin workspace &amp; Public Portal UI; 6-pass CSP solver, 11-rule evaluator, 7-strategy Auto-Fix, 100-pt substitute scorer, Excel/PDF exports.</td>
+          </tr>
+          <tr>
+            <td><strong>Offline-First Sync Bridge</strong></td>
+            <td>Browser <code>localStorage</code> &amp; <code>sessionStorage</code>, <code>xamppSync.js</code></td>
+            <td>Zero-latency local persistence, 80 ms debounced writes, 2.5 s version polling, custom event broadcasts, per-browser admin session guard.</td>
+          </tr>
+          <tr>
+            <td><strong>Backend &amp; Persistence</strong></td>
+            <td>PHP 8.2 (<code>api/sync.php</code>), Laravel 12, XAMPP MySQL (<code>turotugma_db</code>)</td>
+            <td>Auto-provisioned <code>system_state</code> and relational tables (<code>teachers</code>, <code>subjects</code>, <code>sections</code>, <code>published_schedules</code>), <code>/export-download</code> route, locked JSON failover.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>4.3 Features of the System</h3>
+
+    <h4>4.3.1 Executive Analytics Dashboard</h4>
+    <p>
+      Upon login, the administrator views live KPI cards (Active Teachers, Total Sections, Total Subjects, and Conflicts Detected) filtered dynamically to the school’s offered curricular levels. A six-step Schedule Readiness Pipeline tracks progress from profile setup to publication, accompanied by Chart.js visualizations for DepEd DO 005 Teacher Load Distribution (Balanced, Underload, Unassigned, Overload), Schedule Completion by Grade Level, and Subject-Area Department Workload Breakdown.
+    </p>
+
+    <h4>4.3.2 School Profile, Bell Configurations, and Historical Archives</h4>
+    <p>
+      Administrators configure institutional identity, operating hours (defaulting to 7:30 AM–5:00 PM), Regular (Monday–Thursday) vs. Shortened (Friday) day modes, period durations, and drag-and-drop Morning, Lunch, and Afternoon breaks. An Instructional Time Shortfall Alert warns when period durations drop below 60 minutes for 4-meeting-per-week MATATAG subjects. A master JHS/SHS switch previews official DepEd seals and automatically switches District-level signatories (JHS) to Division SDO signatories (SHS). An Academic Years &amp; Historical Archives hub stores three prior school years (S.Y. 2023–2024 to 2025–2026) for inspection, selective carry-over, or full-year rollover.
+    </p>
+
+    <h4>4.3.3 Sections Management</h4>
+    <p>
+      Sections are organized by grade level (Grades 7–10 for JHS; optional Grades 11–12 for SHS under DO 017, s. 2026). Administrators generate and edit sections using 12 customizable naming themes, assign JHS program classifications (Regular, SP-STEM, SPA, SPJ) or SHS pathways, and link designated Class Advisers.
+    </p>
+
+    <h4>4.3.4 Subjects Management</h4>
+    <p>
+      The subject module manages canonical subject codes, titles, grade bindings, weekly meeting quotas, daily durations, and program exclusivity scopes (ensuring, for instance, that SP-STEM or SPA electives apply strictly to matching sections). It supports bulk Excel/CSV import and DepEd Order No. 021, s. 2019 Multi-Teacher Breakout Mode, enabling a single period to split into 2 to 6 concurrent discipline streams (e.g., Dance, Media, Visual, and Music arts in SPA) with auto-matching by major or optional teacher locking [6].
+    </p>
+
+    <h4>4.3.5 Faculty Management</h4>
+    <p>
+      The faculty registry records each teacher’s Name, Sex, DepEd Employee ID, Position/Designation, Appointment Category (Permanent, Provisional, Contractual, Substitute), Working Arrangement (Full-Time, Part-Time), Email, Contact Number, Educational Degree, Major, Minor, Class Adviser designation and Advisory Section (granting a 5-hour/1-load credit under DO 005), DepEd Ancillary Assignments (with interactive -4h Major and -2h Minor workload relief presets), Subject Expertise, Grade Level Assignments, and Unavailable Periods. Supported actions include adding, viewing, editing, toggling Active/Retired status, deleting, bulk Excel/CSV import/export, and real-time DO 005 progress-bar load monitoring (30h regular cap, 25h adviser cap, 26h major ancillary cap, 20h part-time cap).
+    </p>
+
+    <h4>4.3.6 Six-Pass Schedule Generation, Conflict Evaluation, and Auto-Fix</h4>
+    <p>
+      TUROTUGMA’s core scheduling engine (<code>generateSchedule</code>) executes a six-pass deterministic CSP and heuristic optimization algorithm:
+    </p>
+    <ul>
+      <li><strong>Pass 0 (Consolidated Plantilla Pre-Allocation):</strong> Preserves manual <code>lockedAssignments</code>, assigns one unique Class Adviser per section, and consolidates 4–5 sections onto permanent regular classroom teachers first to meet DO 005 balanced targets while honoring 5h adviser and 4h major ancillary credits.</li>
+      <li><strong>Pass 1 (Global Hard-Locked Placement):</strong> Places fixed institutional slots globally (e.g., Homeroom Guidance Program on Monday Period 1) before flexible allocation.</li>
+      <li><strong>Pass 2 (Conflict-Free Slot Allocation):</strong> Places remaining subjects across weekdays using an O(1) <code>teacherBusyBySlot</code> lookup table, prioritizing horizontal same-period alignment, enforcing a soft 3-consecutive-period Teacher Fatigue Guard, executing a 4-tier Multi-Teacher Breakout matching protocol, and running a 3-step recovery pass (open slot, intra-section displacement, qualified absorption).</li>
+      <li><strong>Pass 3 (Intra-Day Gap Compaction):</strong> Eliminates mid-day vacant periods across up to 5 compaction rounds per section day.</li>
+      <li><strong>Pass 4 (Horizontal Continuity Swaps):</strong> Performs up to 3 rounds of conflict-free intra-day pairwise swaps that strictly improve same-period row alignment across the week.</li>
+      <li><strong>Pass 5 (Dynamic Last-Period Placement):</strong> Places end-of-day configured subjects (e.g., ARAL Program) cleanly into the first open slot immediately following each day’s final core class.</li>
+    </ul>
+    <p>
+      During manual inline cell editing and post-generation review, an 11-rule live evaluator continuously checks teacher double-bookings, under-scheduled quotas, same-day duplicate subjects, quota overflows, teacher unavailable periods, subject period restrictions, expertise/grade mismatches, placement lock violations, reserved slot intrusions, broken double-period blocks, and invalid session slots. Clicking <em>Auto-Fix All</em> executes a seven-strategy mutation pipeline (Strategies 0–6) covering open-slot recovery, cross-day swaps, substitute reassignment, reserved-slot eviction, and conflict-minimizing intra-section permutations, while honestly reporting structural capacity overloads if weekly subject quotas exceed available slots. A pre-publish <em>Subject Distribution Checklist</em> verifies coverage using program-exclusive denominators, supports lock-preserving Auto-Distribute, and exports DepEd School Form 7 (SF7) CSV rosters.
+    </p>
+
+    <h4>4.3.7 Official Time Tables, Publication Controls, and Exports</h4>
+    <p>
+      Schedulers manage up to 10 rolling drafts internally while enforcing a Two-Gate Pre-Publish Verification (checking unresolved conflicts and 100% subject distribution) prior to publication. Published timetables render signature-ready Classroom Programs (By Section) and Individual Teacher’s Programs (By Teacher) with automatic JHS District or SHS SDO signatories, A4 Landscape PDF export (<code>html2pdf.js</code>), and Excel Teacher Load Tracker export (<code>xlsx</code> and <code>/export-download</code>).
+    </p>
+
+    <h4>4.3.8 Pinch-Hit / Substitute Teacher Finder</h4>
+    <p>
+      To support daily school operations, the Pinch-Hit Finder manages date-range teacher absences and ranks available substitutes using a transparent 100-point multi-criteria rubric (Table 2). An <em>Auto-Assign All</em> allocator applies fairness penalties (-4 points per same-day substitution and -2 points per substitution across the date range) to prevent overburdening a single teacher, generates a formal printable DepEd Substitution Designation Memo in PDF format, and logs every assignment and cancellation in an audit history.
+    </p>
+
+    <div class="table-wrap">
+      <div class="table-caption">Table 2. Pinch-Hit Substitute Finder 100-Point Scoring Rubric</div>
+      <table class="acm-table">
+        <thead>
+          <tr>
+            <th style="width: 32%;">Criterion</th>
+            <th style="width: 14%;">Weight</th>
+            <th style="width: 54%;">Evaluation Basis</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Schedule Availability</strong></td>
+            <td>40 pts</td>
+            <td>No regular class, unavailable block, or conflicting substitution on that calendar date and period.</td>
+          </tr>
+          <tr>
+            <td><strong>Subject Area Match</strong></td>
+            <td>30 pts</td>
+            <td>Exact subject/major match (30 pts) or related department fallback such as MAPEH for SPA (18 pts).</td>
+          </tr>
+          <tr>
+            <td><strong>Grade Level Match</strong></td>
+            <td>15 pts</td>
+            <td>Candidate holds authorization for the target section’s grade level.</td>
+          </tr>
+          <tr>
+            <td><strong>Daily Workload Headroom</strong></td>
+            <td>10 pts</td>
+            <td>Lighter total periods on that date against a 6-period baseline (regular classes + same-day pinch-hits).</td>
+          </tr>
+          <tr>
+            <td><strong>30-Day Rotation Fairness</strong></td>
+            <td>5 pts</td>
+            <td>Prioritizes teachers with fewer substitutions over the trailing 30 days (0 = 5 pts; 1–2 = 3 pts; 3–4 = 1 pt; 5+ = 0).</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h4>4.3.9 Public Portal (Current Assignment &amp; Final Timetables)</h4>
+    <p>
+      Unauthenticated users access two public views: a live <em>Current Assignment</em> board that compares the system clock against Regular or Shortened bell schedules to highlight classes currently in session, and <em>Final Time Tables</em>, which strictly displays published schedules while isolating internal admin drafts.
+    </p>
+
+    <h3>4.4 System Verification and Operational Outcomes</h3>
+    <p>
+      Functional validation against Diadi National High School’s Junior High School configuration (31 sections across Grades 7–10 and 64 active faculty members) confirmed that the six-pass solver constructs a complete master timetable in under one second with 100% subject distribution coverage, zero teacher double-bookings, and zero overloaded teachers under DepEd DO 005 limits. Controlled fault-injection stress tests confirmed that the 11-rule evaluator flags deliberate double-bookings, duplicate daily sessions, and Monday Period 1 intrusions in real time, and that the seven-strategy Auto-Fix engine resolves repairable conflicts without silently deleting required subjects. Multi-browser LAN tests verified live state replication to XAMPP MySQL (<code>turotugma_db</code>) within 2.5 seconds and uninterrupted operation under simulated MySQL shutdown via <code>storage_fallback.json</code>. Iterative usability reviews with Diadi National High School faculty informed plain-English conflict descriptions, compact data forms, and transparent substitute scoring; formal quantitative usability survey scoring remains scheduled for final deployment sign-off.
+    </p>
+
+    <h2>5. Conclusions</h2>
+    <p>
+      TUROTUGMA delivers an end-to-end, DepEd-compliant scheduling and faculty load management platform tailored to Diadi National High School. By uniting a six-pass deterministic CSP solver, DepEd DO 005 workload balancing, DO 021 multi-teacher breakout support, an 11-rule live conflict evaluator, a seven-strategy automated repair engine, official signature-ready PDF/Excel exports, a 100-point Pinch-Hit Substitute Finder, and an unauthenticated public portal over an offline-first React and XAMPP MySQL architecture, the system transforms master timetabling from weeks of manual spreadsheet work into sub-second verified execution while supporting daily substitute operations year-round.
+    </p>
+
+    <h2>6. Acknowledgments</h2>
+    <p>
+      The researchers express their deepest gratitude to everyone who contributed to the success of this study. Special thanks go to Diadi National High School for their institutional support, curriculum insights, and participation during iterative prototype testing. The team also extends sincere appreciation to their research adviser, Ms. Kyralyn P. Busaing, for her continuous guidance and encouragement throughout the project, as well as to their families and friends for their unwavering support.
+    </p>
+
+    <h2>7. References</h2>
+    <div class="ref-item">
+      [1] M. Ohtsubo, K. Kurashige, and Y. Kameyama. 2006. Approach to the timetabling problems for junior high schools. <em>Journal of Japan Industrial Management Association</em> 57, 3 (2006), 231–242.
+    </div>
+    <div class="ref-item">
+      [2] R. R. Hutama, Y. S. Dharmawan, M. A. Dzakwan, D. N. Putri, and F. I. Ramadhan. 2025. Feasible timetable generation for junior high schools using a hyper-heuristics iterated local search algorithm. In <em>Proceedings of the 2025 IEEE International Conference on Communication, Networks and Satellite (COMNETSAT)</em>. IEEE, 460–465.
+    </div>
+    <div class="ref-item">
+      [3] Joo Siang Tan, Say Leng Goh, Graham Kendall, and Nasser R. Sabar. 2021. A survey of the state-of-the-art of optimisation methodologies in school timetabling problems. <em>Expert Systems with Applications</em> 165 (2021), Article 113943. <span class="doi-link">https://doi.org/10.1016/j.eswa.2020.113943</span>
+    </div>
+    <div class="ref-item">
+      [4] Sara Ceschia, Luca Di Gaspero, and Andrea Schaerf. 2023. Educational timetabling: problems, benchmarks, and state-of-the-art results. <em>European Journal of Operational Research</em> 308, 1 (2023), 1–18. <span class="doi-link">https://doi.org/10.1016/j.ejor.2022.07.011</span>
+    </div>
+    <div class="ref-item">
+      [5] Department of Education (DepEd). 2024. <em>DepEd Order No. 005, s. 2024: Rationalization of Teachers' Workload in Public Schools and Payment of Teaching Overload</em>. Pasig City, Philippines.
+    </div>
+    <div class="ref-item">
+      [6] Department of Education (DepEd). 2019. <em>DepEd Order No. 021, s. 2019: Policy Guidelines on the K to 12 Basic Education Program</em>. Pasig City, Philippines.
+    </div>
+  </main>
+
+</body>
+</html>

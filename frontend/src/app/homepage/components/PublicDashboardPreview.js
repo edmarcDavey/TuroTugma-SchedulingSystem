@@ -1,249 +1,41 @@
 import React, { useEffect, useState } from "react";
 import { FaUser, FaSearch } from "react-icons/fa";
-
-const DEFAULT_TEACHER_LIST = [
-  { name: "Mr. Maverick Cadabuna", subject: "English", section: "Grade 9 – Narra" },
-  { name: "Mr. Jigerson Benigno", subject: "Mathematics", section: "Grade 9 – Molave" },
-  { name: "Mr. Rehd Pacis", subject: "Science", section: "Grade 9 – Acacia" },
-  { name: "Dr. Daryl Jake Rivera", subject: "Values Education", section: "Grade 9 – Kalantas" },
-  { name: "Mr. Earol John Gannaban", subject: "Araling Panlipunan", section: "Grade 9 – Ipil-Ipil" },
-  { name: "Mr. Ian Rovic Tulayao", subject: "Filipino", section: "Grade 9 – Mango" },
-];
-
-const SUBJECT_CODE_FALLBACK = {
-  ENG: "English",
-  MATH: "Mathematics",
-  SCI: "Science",
-  FIL: "Filipino",
-  AP: "Araling Panlipunan",
-  VE: "Values Education",
-  ESP: "Values Education",
-  MAPEH: "MAPEH",
-  TLE: "Technology and Livelihood Education (TLE)",
-  HGP: "Homeroom Guidance Program (HGP)",
-  HRG: "Homeroom Guidance Program (HGP)",
-  ARAL: "Aral Program",
-  SPASPEC: "SPA Specialization",
-};
-
-function cleanSubjectLabel(rawName) {
-  if (!rawName || typeof rawName !== "string") return rawName || "";
-  const trimmed = rawName.trim();
-  const jhsCorePattern =
-    /^(Science|Mathematics|Math|English|Filipino|Araling Panlipunan|Edukasyon sa Pagpapakakatao|EsP|Values Education|MAPEH|Technology and Livelihood Education|TLE)\s+\d+$/i;
-  return jhsCorePattern.test(trimmed) ? trimmed.replace(/\s+\d+$/i, "").trim() : trimmed;
-}
-
-function resolveSubjectTitle(subjectId, subjectsList = [], schedSubjects = []) {
-  if (!subjectId) return "Subject";
-  const all = [...(Array.isArray(subjectsList) ? subjectsList : []), ...(Array.isArray(schedSubjects) ? schedSubjects : [])];
-  const direct = all.find(
-    (s) => s && (s.id === subjectId || s.subjectId === subjectId || s.code === subjectId || s.subjectCode === subjectId)
-  );
-  if (direct) {
-    return cleanSubjectLabel(direct.subjectName || direct.name || direct.subjectCode || direct.code || subjectId);
-  }
-  const rawStr = String(subjectId).trim();
-  const match = rawStr.match(/^SUBJ-([A-Z0-9-]+)-\d+$/i) || rawStr.match(/^(?:jhs|shs)-([a-z0-9-]+)$/i);
-  const code = match ? match[1].toUpperCase() : rawStr.toUpperCase();
-  const byCode = all.find(
-    (s) => s && (String(s.subjectCode || "").toUpperCase() === code || String(s.code || "").toUpperCase() === code)
-  );
-  if (byCode) {
-    return cleanSubjectLabel(byCode.subjectName || byCode.name || code);
-  }
-  return SUBJECT_CODE_FALLBACK[code] || cleanSubjectLabel(rawStr);
-}
-
-function getLivePreviewAssignments() {
-  if (typeof window === "undefined") return DEFAULT_TEACHER_LIST;
-
-  try {
-    const facultyRaw = window.localStorage.getItem("turotugma_faculty");
-    const faculty = facultyRaw ? JSON.parse(facultyRaw) : [];
-
-    const subjectsRaw = window.localStorage.getItem("turotugma_subjects");
-    const subjects = subjectsRaw ? JSON.parse(subjectsRaw) : [];
-
-    const sectionsRaw = window.localStorage.getItem("turotugma_sections_created");
-    const sectionsObj = sectionsRaw ? JSON.parse(sectionsRaw) : null;
-    const flatSections = [];
-    if (sectionsObj && typeof sectionsObj === "object") {
-      ["jhs", "shs"].forEach((lvl) => {
-        if (sectionsObj[lvl] && typeof sectionsObj[lvl] === "object") {
-          Object.entries(sectionsObj[lvl]).forEach(([gradeKey, g]) => {
-            if (Array.isArray(g?.sections)) {
-              g.sections.forEach((sec, idx) => {
-                flatSections.push({
-                  id: `${lvl}-${gradeKey}-${idx}`,
-                  originalId: sec?.id,
-                  grade: Number(gradeKey),
-                  name: sec?.name || `Section ${idx + 1}`,
-                });
-              });
-            }
-          });
-        }
-      });
-    }
-
-    let activeSchedule = null;
-    const pubRaw = window.localStorage.getItem("turotugma_published_schedules");
-    if (pubRaw) {
-      const parsedPub = JSON.parse(pubRaw);
-      if (parsedPub && typeof parsedPub === "object") {
-        const list = Object.values(parsedPub).filter((s) => s && s.assignments && Object.keys(s.assignments).length > 0);
-        if (list.length > 0) activeSchedule = list[0];
-      }
-    }
-    if (!activeSchedule) {
-      const draftsRaw = window.localStorage.getItem("turotugma_schedule_drafts");
-      if (draftsRaw) {
-        const parsedDrafts = JSON.parse(draftsRaw);
-        if (Array.isArray(parsedDrafts)) {
-          const valid = parsedDrafts
-            .map((d) => d?.schedule || d)
-            .filter((s) => s && s.assignments && Object.keys(s.assignments).length > 0);
-          if (valid.length > 0) activeSchedule = valid[0];
-        }
-      }
-    }
-
-    const teacherById = new Map();
-    if (Array.isArray(faculty)) {
-      faculty.forEach((t) => {
-        if (!t) return;
-        const name = t.fullName || t.name || `${t.firstName || ""} ${t.lastName || ""}`.trim();
-        if (name) {
-          if (t.id) teacherById.set(String(t.id), name);
-          if (t.employeeId) teacherById.set(String(t.employeeId), name);
-        }
-      });
-    }
-
-    if (activeSchedule && activeSchedule.assignments) {
-      const schedSections =
-        Array.isArray(activeSchedule.sections) && activeSchedule.sections.length > 0
-          ? activeSchedule.sections
-          : flatSections;
-      const schedTeachers = Array.isArray(activeSchedule.teachers) ? activeSchedule.teachers : [];
-      schedTeachers.forEach((t) => {
-        if (!t) return;
-        const name = t.fullName || t.name || `${t.firstName || ""} ${t.lastName || ""}`.trim();
-        if (name && t.id && !teacherById.has(String(t.id))) {
-          teacherById.set(String(t.id), name);
-        }
-      });
-
-      const sectionById = new Map();
-      schedSections.forEach((sec, idx) => {
-        if (!sec) return;
-        const key = String(sec.id || `jhs-${sec.grade || 7}-${idx}`);
-        const label = `Grade ${sec.grade || 7} – ${sec.name || `Section ${idx + 1}`}`;
-        sectionById.set(key, label);
-        if (sec.originalId) sectionById.set(String(sec.originalId), label);
-      });
-
-      const slotList = Array.isArray(activeSchedule.slots) ? activeSchedule.slots : [];
-      const slotById = new Map(slotList.map((s) => [String(s.id), s]));
-
-      const rows = [];
-      const seenTeachers = new Set();
-      const seenSections = new Set();
-
-      Object.entries(activeSchedule.assignments).forEach(([cellKey, assign]) => {
-        if (!assign || (!assign.teacherId && !assign.teacherName)) return;
-        const [secId, slotId] = cellKey.split("|");
-        if (!secId || !slotId) return;
-        const slot = slotById.get(slotId);
-        const day = slot?.day || (slotId.includes("Monday") ? "Monday" : slotId.split("-")[1] || "Monday");
-        let period = slot?.period ? Number(slot.period) : null;
-        if (!period) {
-          const pMatch = slotId.match(/P(\d+)/i) || slotId.match(/(\d+)$/);
-          if (pMatch) period = parseInt(pMatch[1], 10);
-        }
-        if (day !== "Monday" || (period !== 3 && rows.length >= 6)) return;
-
-        const tKey = String(assign.teacherId || assign.teacherName);
-        if (seenTeachers.has(tKey) || seenSections.has(secId)) return;
-
-        const tName = assign.teacherName || teacherById.get(String(assign.teacherId));
-        if (!tName) return;
-
-        seenTeachers.add(tKey);
-        seenSections.add(secId);
-
-        rows.push({
-          name: tName,
-          subject: resolveSubjectTitle(
-            assign.subjectId || assign.subjectName || assign.subjectCode,
-            subjects,
-            activeSchedule.subjects
-          ),
-          section: sectionById.get(secId) || secId,
-        });
-      });
-
-      if (rows.length >= 4) {
-        return rows.slice(0, 12);
-      }
-    }
-
-    if (Array.isArray(faculty) && faculty.length > 0) {
-      return faculty.slice(0, 12).map((t, idx) => {
-        const tName =
-          t?.fullName ||
-          t?.name ||
-          `${t?.firstName || ""} ${t?.lastName || ""}`.trim() ||
-          DEFAULT_TEACHER_LIST[idx % DEFAULT_TEACHER_LIST.length].name;
-        const subj = subjects[idx % Math.max(1, subjects.length)];
-        const sName = subj
-          ? cleanSubjectLabel(subj.subjectName || subj.name || subj.subjectCode || subj.code)
-          : DEFAULT_TEACHER_LIST[idx % DEFAULT_TEACHER_LIST.length].subject;
-        const sec = flatSections[idx % Math.max(1, flatSections.length)];
-        const secLabel = sec
-          ? `Grade ${sec.grade} – ${sec.name}`
-          : DEFAULT_TEACHER_LIST[idx % DEFAULT_TEACHER_LIST.length].section;
-        return {
-          name: tName,
-          subject: sName,
-          section: secLabel,
-        };
-      });
-    }
-
-    return DEFAULT_TEACHER_LIST;
-  } catch {
-    return DEFAULT_TEACHER_LIST;
-  }
-}
+import { getLiveHomepageSnapshot, subscribeTurotugmaSync } from "../publicLiveData";
 
 export default function PublicDashboardPreview() {
-  const [assignments, setAssignments] = useState(() => getLivePreviewAssignments());
+  const [snapshot, setSnapshot] = useState(() => getLiveHomepageSnapshot());
   const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
-    const sync = () => setAssignments(getLivePreviewAssignments());
+    let lastMinuteKey = "";
+    const sync = () => setSnapshot(getLiveHomepageSnapshot(new Date()));
     sync();
-    window.addEventListener("storage", sync);
-    window.addEventListener("turotugma:xampp-remote-update", sync);
+    const timer = setInterval(() => {
+      const now = new Date();
+      const key = `${now.getDay()}-${now.getHours()}-${now.getMinutes()}`;
+      if (key !== lastMinuteKey) {
+        lastMinuteKey = key;
+        setSnapshot(getLiveHomepageSnapshot(now));
+      }
+    }, 1000);
+    const unsubscribe = subscribeTurotugmaSync(sync);
     return () => {
-      window.removeEventListener("storage", sync);
-      window.removeEventListener("turotugma:xampp-remote-update", sync);
+      clearInterval(timer);
+      unsubscribe();
     };
   }, []);
 
-  const filteredList = assignments
-    .filter((item) => {
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase();
-      return (
-        String(item.name || "").toLowerCase().includes(q) ||
-        String(item.subject || "").toLowerCase().includes(q) ||
-        String(item.section || "").toLowerCase().includes(q)
-      );
-    })
-    .slice(0, 6);
+  const activeAssignments = snapshot.allActivePeriodAssignments || [];
+  const matchingList = activeAssignments.filter((item) => {
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      String(item.name || "").toLowerCase().includes(q) ||
+      String(item.subject || "").toLowerCase().includes(q) ||
+      String(item.section || "").toLowerCase().includes(q)
+    );
+  });
+  const filteredList = matchingList.slice(0, 6);
 
   return (
     <section style={{ background: "#fff", padding: "64px 0" }}>
@@ -342,7 +134,9 @@ export default function PublicDashboardPreview() {
               <div>
                 <p style={{ fontSize: 13.5, fontWeight: 700, color: "#ffffff", margin: 0 }}>Current Class Assignments</p>
                 <p style={{ fontSize: 11, color: "#c7d7f4", fontWeight: 500, margin: "3px 0 0 0" }}>
-                  3rd Period · 09:50 AM – 10:50 AM
+                  {snapshot.hasPublishedSchedule
+                    ? snapshot.bellStatus?.subtitle
+                    : "No published schedule is live yet"}
                 </p>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -351,13 +145,13 @@ export default function PublicDashboardPreview() {
                     fontSize: 10.5,
                     fontWeight: 700,
                     color: "#ffffff",
-                    background: "#1a3a8c",
+                    background: snapshot.hasPublishedSchedule ? "#1a3a8c" : "#334155",
                     border: "1px solid rgba(255,255,255,0.2)",
                     borderRadius: 8,
                     padding: "4px 10px",
                   }}
                 >
-                  Live Today
+                  {snapshot.hasPublishedSchedule ? snapshot.bellStatus?.badgeLabel || "Published" : "Not Published"}
                 </span>
               </div>
             </div>
@@ -398,73 +192,94 @@ export default function PublicDashboardPreview() {
 
             {/* Teacher list */}
             <div>
-              {filteredList.length === 0 ? (
+              {!snapshot.hasPublishedSchedule ? (
+                <div style={{ padding: "24px", textAlign: "center", fontSize: 12.5, color: "#64748b", background: "#fff" }}>
+                  No published schedule is live yet. Publish a schedule in the Admin Dashboard to view live teacher assignments.
+                </div>
+              ) : filteredList.length === 0 ? (
                 <div style={{ padding: "20px 24px", textAlign: "center", fontSize: 12.5, color: "#64748b", background: "#fff" }}>
                   No matching teacher, subject, or section found.
                 </div>
               ) : (
-                filteredList.map((t, i) => (
-                  <div
-                    key={i}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 12,
-                      padding: "11px 24px",
-                      borderBottom: i < filteredList.length - 1 ? "1px solid #e3e7ef" : "none",
-                      background: "#ffffff",
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-                      <span
-                        style={{
-                          background: "#eaf0fa",
-                          color: "#1a3a8c",
-                          borderRadius: "50%",
-                          width: 28,
-                          height: 28,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontSize: 13,
-                          flexShrink: 0,
-                        }}
-                      >
-                        <FaUser />
-                      </span>
-                      <div style={{ minWidth: 0 }}>
-                        <p
-                          style={{
-                            fontSize: 13,
-                            fontWeight: 700,
-                            color: "#1a2536",
-                            margin: 0,
-                            whiteSpace: "nowrap",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                          }}
-                        >
-                          {t.name}
-                        </p>
-                        <p style={{ fontSize: 11, color: "#64748b", fontWeight: 600, margin: 0 }}>{t.subject}</p>
-                      </div>
-                    </div>
-                    <span
+                <>
+                  {filteredList.map((t, i) => (
+                    <div
+                      key={i}
                       style={{
-                        fontSize: 11,
-                        fontWeight: 700,
-                        color: "#1a3a8c",
-                        background: "#eaf0fa",
-                        padding: "3px 10px",
-                        borderRadius: 999,
-                        whiteSpace: "nowrap",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 12,
+                        padding: "11px 24px",
+                        borderBottom: i < filteredList.length - 1 ? "1px solid #e3e7ef" : "none",
+                        background: "#ffffff",
                       }}
                     >
-                      {t.section}
-                    </span>
-                  </div>
-                ))
+                      <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                        <span
+                          style={{
+                            background: "#eaf0fa",
+                            color: "#1a3a8c",
+                            borderRadius: "50%",
+                            width: 28,
+                            height: 28,
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            fontSize: 13,
+                            flexShrink: 0,
+                          }}
+                        >
+                          <FaUser />
+                        </span>
+                        <div style={{ minWidth: 0 }}>
+                          <p
+                            style={{
+                              fontSize: 13,
+                              fontWeight: 700,
+                              color: "#1a2536",
+                              margin: 0,
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {t.name}
+                          </p>
+                          <p style={{ fontSize: 11, color: "#64748b", fontWeight: 600, margin: 0 }}>{t.subject}</p>
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: "#1a3a8c",
+                          background: "#eaf0fa",
+                          padding: "3px 10px",
+                          borderRadius: 999,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {t.section}
+                      </span>
+                    </div>
+                  ))}
+                  {matchingList.length > filteredList.length && (
+                    <div
+                      style={{
+                        padding: "9px 24px",
+                        borderTop: "1px solid #e3e7ef",
+                        background: "#f8faff",
+                        fontSize: 11.5,
+                        color: "#475569",
+                        fontWeight: 600,
+                        textAlign: "center",
+                      }}
+                    >
+                      Showing {filteredList.length} of {matchingList.length} active classes — view all in Public Dashboard
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>

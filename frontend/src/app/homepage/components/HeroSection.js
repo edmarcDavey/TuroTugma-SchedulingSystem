@@ -1,370 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { FaUser, FaSquare } from "react-icons/fa";
-
-const DEFAULT_SECTION_ROWS = [
-  { period: "07:30–08:30", subject: "English", teacher: "R. Ganilo", section: "Grade 9 – Narra", color: "#eaf0fa" },
-  { period: "08:30–09:30", subject: "Mathematics", teacher: "K. De Guzman", section: "Grade 9 – Narra", color: "#e3eaf7" },
-  { period: "09:50–10:50", subject: "Science", teacher: "M. Rimando", section: "Grade 9 – Narra", color: "#dbe3f7", now: true },
-  { period: "10:50–11:50", subject: "Filipino", teacher: "G. Meamo", section: "Grade 9 – Narra", color: "#f0f4fa" },
-  { period: "01:00–02:00", subject: "Araling Panlipunan", teacher: "M. Mercado", section: "Grade 9 – Narra", color: "#eaf0fa" },
-  { period: "02:00–03:00", subject: "MAPEH", teacher: "A. Paguio", section: "Grade 9 – Narra", color: "#e3eaf7" },
-];
-
-const DEFAULT_LIVE_CARDS = [
-  { name: "Maricel R. Rimando", subject: "Science", section: "Grade 9 – Narra" },
-  { name: "Dr. Cesar Olinag", subject: "English", section: "Grade 7 – Sapphire" },
-  { name: "Supremo Alibin", subject: "Mathematics", section: "Grade 8 – Lyra" },
-  { name: "Kael Aviliti", subject: "SPA Specialization", section: "Grade 10 – Mabini" },
-];
-
-const SUBJECT_CODE_FALLBACK = {
-  ENG: "English",
-  MATH: "Mathematics",
-  SCI: "Science",
-  FIL: "Filipino",
-  AP: "Araling Panlipunan",
-  VE: "Values Education",
-  ESP: "Values Education",
-  MAPEH: "MAPEH",
-  TLE: "Technology and Livelihood Education (TLE)",
-  HGP: "Homeroom Guidance Program (HGP)",
-  HRG: "Homeroom Guidance Program (HGP)",
-  ARAL: "Aral Program",
-  SPASPEC: "SPA Specialization",
-};
-
-const ROW_COLORS = ["#eaf0fa", "#e3eaf7", "#dbe3f7", "#f0f4fa", "#eaf0fa", "#e3eaf7"];
-const DEFAULT_PERIOD_TIMES = ["07:30–08:30", "08:30–09:30", "09:50–10:50", "10:50–11:50", "01:00–02:00", "02:00–03:00"];
-
-function cleanSubjectLabel(rawName) {
-  if (!rawName || typeof rawName !== "string") return rawName || "";
-  const trimmed = rawName.trim();
-  const jhsCorePattern =
-    /^(Science|Mathematics|Math|English|Filipino|Araling Panlipunan|Edukasyon sa Pagpapakakatao|EsP|Values Education|MAPEH|Technology and Livelihood Education|TLE)\s+\d+$/i;
-  return jhsCorePattern.test(trimmed) ? trimmed.replace(/\s+\d+$/i, "").trim() : trimmed;
-}
-
-function resolveSubjectTitle(subjectId, subjectsList = [], schedSubjects = []) {
-  if (!subjectId) return "Subject";
-  const all = [...(Array.isArray(subjectsList) ? subjectsList : []), ...(Array.isArray(schedSubjects) ? schedSubjects : [])];
-  const direct = all.find(
-    (s) => s && (s.id === subjectId || s.subjectId === subjectId || s.code === subjectId || s.subjectCode === subjectId)
-  );
-  if (direct) {
-    return cleanSubjectLabel(direct.subjectName || direct.name || direct.subjectCode || direct.code || subjectId);
-  }
-  const rawStr = String(subjectId).trim();
-  const match = rawStr.match(/^SUBJ-([A-Z0-9-]+)-\d+$/i) || rawStr.match(/^(?:jhs|shs)-([a-z0-9-]+)$/i);
-  const code = match ? match[1].toUpperCase() : rawStr.toUpperCase();
-  const byCode = all.find(
-    (s) => s && (String(s.subjectCode || "").toUpperCase() === code || String(s.code || "").toUpperCase() === code)
-  );
-  if (byCode) {
-    return cleanSubjectLabel(byCode.subjectName || byCode.name || code);
-  }
-  return SUBJECT_CODE_FALLBACK[code] || cleanSubjectLabel(rawStr);
-}
-
-function getLiveHomepageSnapshot() {
-  const fallback = {
-    schoolName: "Diadi National High School",
-    academicYear: "2026–2027",
-    activeTerm: "Term 1",
-    teachersCount: 64,
-    sectionsCount: 38,
-    subjectsCount: 45,
-    conflictsCount: 0,
-    featuredSectionTitle: "Grade 9 – Narra (Regular)",
-    featuredSectionAdviser: "Maricel R. Rimando",
-    activePeriodLabel: "Period 3 · Active",
-    activePeriodSubtitle: "3rd Period · 09:50 AM – 10:50 AM (Conflict-Free)",
-    sectionRows: DEFAULT_SECTION_ROWS,
-    liveCards: DEFAULT_LIVE_CARDS,
-  };
-
-  if (typeof window === "undefined") {
-    return fallback;
-  }
-
-  try {
-    const profileRaw = window.localStorage.getItem("turotugma_school_profile");
-    const profile = profileRaw ? JSON.parse(profileRaw) : {};
-
-    const facultyRaw = window.localStorage.getItem("turotugma_faculty");
-    const faculty = facultyRaw ? JSON.parse(facultyRaw) : [];
-    const teachersCount = Array.isArray(faculty) && faculty.length > 0 ? faculty.length : 64;
-
-    const subjectsRaw = window.localStorage.getItem("turotugma_subjects");
-    const subjects = subjectsRaw ? JSON.parse(subjectsRaw) : [];
-    const subjectsCount = Array.isArray(subjects) && subjects.length > 0 ? subjects.length : 45;
-
-    const sectionsRaw = window.localStorage.getItem("turotugma_sections_created");
-    const sectionsObj = sectionsRaw ? JSON.parse(sectionsRaw) : null;
-    const flatSections = [];
-    if (sectionsObj && typeof sectionsObj === "object") {
-      ["jhs", "shs"].forEach((lvl) => {
-        if (sectionsObj[lvl] && typeof sectionsObj[lvl] === "object") {
-          Object.entries(sectionsObj[lvl]).forEach(([gradeKey, g]) => {
-            if (Array.isArray(g?.sections)) {
-              g.sections.forEach((sec, idx) => {
-                flatSections.push({
-                  id: `${lvl}-${gradeKey}-${idx}`,
-                  originalId: sec?.id,
-                  grade: Number(gradeKey),
-                  name: sec?.name || `Section ${idx + 1}`,
-                  classification: sec?.classification || sec?.cluster || sec?.track || "Regular",
-                });
-              });
-            }
-          });
-        }
-      });
-    }
-    const sectionsCount = flatSections.length > 0 ? flatSections.length : 38;
-
-    // Inspect Published or Draft Schedule
-    let activeSchedule = null;
-    const pubRaw = window.localStorage.getItem("turotugma_published_schedules");
-    if (pubRaw) {
-      const parsedPub = JSON.parse(pubRaw);
-      if (parsedPub && typeof parsedPub === "object") {
-        const list = Object.values(parsedPub).filter((s) => s && s.assignments && Object.keys(s.assignments).length > 0);
-        if (list.length > 0) activeSchedule = list[0];
-      }
-    }
-    if (!activeSchedule) {
-      const draftsRaw = window.localStorage.getItem("turotugma_schedule_drafts");
-      if (draftsRaw) {
-        const parsedDrafts = JSON.parse(draftsRaw);
-        if (Array.isArray(parsedDrafts)) {
-          const valid = parsedDrafts
-            .map((d) => d?.schedule || d)
-            .filter((s) => s && s.assignments && Object.keys(s.assignments).length > 0);
-          if (valid.length > 0) activeSchedule = valid[0];
-        }
-      }
-    }
-
-    let featuredSectionTitle = fallback.featuredSectionTitle;
-    let featuredSectionAdviser = fallback.featuredSectionAdviser;
-    let sectionRows = DEFAULT_SECTION_ROWS;
-    let liveCards = DEFAULT_LIVE_CARDS;
-
-    const teacherById = new Map();
-    if (Array.isArray(faculty)) {
-      faculty.forEach((t) => {
-        if (!t) return;
-        const name = t.fullName || t.name || `${t.firstName || ""} ${t.lastName || ""}`.trim();
-        if (name) {
-          if (t.id) teacherById.set(String(t.id), name);
-          if (t.employeeId) teacherById.set(String(t.employeeId), name);
-        }
-      });
-    }
-
-    if (activeSchedule && activeSchedule.assignments) {
-      const schedSections = Array.isArray(activeSchedule.sections) && activeSchedule.sections.length > 0
-        ? activeSchedule.sections
-        : flatSections;
-      const schedTeachers = Array.isArray(activeSchedule.teachers) ? activeSchedule.teachers : [];
-      schedTeachers.forEach((t) => {
-        if (!t) return;
-        const name = t.fullName || t.name || `${t.firstName || ""} ${t.lastName || ""}`.trim();
-        if (name && t.id && !teacherById.has(String(t.id))) {
-          teacherById.set(String(t.id), name);
-        }
-      });
-
-      const sectionById = new Map();
-      schedSections.forEach((sec, idx) => {
-        if (!sec) return;
-        const key = String(sec.id || `jhs-${sec.grade || 7}-${idx}`);
-        const label = `Grade ${sec.grade || 7} – ${sec.name || `Section ${idx + 1}`}`;
-        sectionById.set(key, {
-          id: key,
-          label,
-          fullTitle: `${label} (${sec.classification || "Regular"})`,
-          adviserName: sec.adviserName || sec.adviser || "",
-        });
-        if (sec.originalId) {
-          sectionById.set(String(sec.originalId), sectionById.get(key));
-        }
-      });
-
-      const slotList = Array.isArray(activeSchedule.slots) ? activeSchedule.slots : [];
-      const slotById = new Map(slotList.map((s) => [String(s.id), s]));
-
-      const parsedEntries = [];
-      Object.entries(activeSchedule.assignments).forEach(([cellKey, assign]) => {
-        if (!assign || (!assign.subjectId && !assign.teacherId)) return;
-        const [secId, slotId] = cellKey.split("|");
-        if (!secId || !slotId) return;
-        const slot = slotById.get(slotId);
-        const day = slot?.day || (slotId.includes("Monday") ? "Monday" : slotId.split("-")[1] || "Monday");
-        let period = slot?.period ? Number(slot.period) : null;
-        if (!period) {
-          const pMatch = slotId.match(/P(\d+)/i) || slotId.match(/(\d+)$/);
-          if (pMatch) period = parseInt(pMatch[1], 10);
-        }
-        if (!period) return;
-
-        const secInfo = sectionById.get(secId) || {
-          id: secId,
-          label: secId,
-          fullTitle: secId,
-          adviserName: "",
-        };
-        const tName =
-          assign.teacherName ||
-          teacherById.get(String(assign.teacherId)) ||
-          "Assigned Teacher";
-        const subjTitle = resolveSubjectTitle(
-          assign.subjectId || assign.subjectName || assign.subjectCode,
-          subjects,
-          activeSchedule.subjects
-        );
-        const timeLabel =
-          slot?.start && slot?.end
-            ? `${slot.start}–${slot.end}`
-            : DEFAULT_PERIOD_TIMES[(period - 1) % DEFAULT_PERIOD_TIMES.length];
-
-        parsedEntries.push({
-          secId,
-          secLabel: secInfo.label,
-          secFullTitle: secInfo.fullTitle,
-          adviserName: secInfo.adviserName,
-          day,
-          period,
-          timeLabel,
-          teacherId: String(assign.teacherId || tName),
-          teacherName: tName,
-          subjectTitle: subjTitle,
-        });
-      });
-
-      if (parsedEntries.length > 0) {
-        // Pick first section that has Monday (or first available day) assignments
-        const firstSecId = parsedEntries[0].secId;
-        const secEntries = parsedEntries.filter((e) => e.secId === firstSecId);
-        const preferredDay = secEntries.some((e) => e.day === "Monday") ? "Monday" : secEntries[0].day;
-        const dayEntries = secEntries
-          .filter((e) => e.day === preferredDay)
-          .sort((a, b) => a.period - b.period)
-          .slice(0, 6);
-
-        if (dayEntries.length > 0) {
-          featuredSectionTitle = dayEntries[0].secFullTitle;
-          // Identify Adviser from HGP assignment anywhere in the week for this section
-          const hgpEntry = secEntries.find(
-            (e) =>
-              /HGP|HOMEROOM GUIDANCE/i.test(e.subjectTitle) &&
-              e.teacherName &&
-              e.teacherName !== "Assigned Teacher"
-          );
-          featuredSectionAdviser =
-            hgpEntry?.teacherName ||
-            dayEntries[0].adviserName ||
-            dayEntries[0].teacherName;
-
-          sectionRows = dayEntries.map((e, idx) => ({
-            period: e.timeLabel,
-            subject: e.subjectTitle,
-            teacher: e.teacherName,
-            section: e.secLabel,
-            color: ROW_COLORS[idx % ROW_COLORS.length],
-            now: e.period === 3 || (idx === 2 && dayEntries.length >= 3),
-          }));
-        }
-
-        // Build 4 distinct-section teacher cards for Period 3 (or first period with >= 4 entries)
-        const targetPeriod = parsedEntries.some((e) => e.day === preferredDay && e.period === 3)
-          ? 3
-          : dayEntries[0]?.period || 1;
-        const periodPool = parsedEntries.filter((e) => e.day === preferredDay && e.period === targetPeriod);
-        const seenTeachers = new Set();
-        const seenSections = new Set();
-        const distinctCards = [];
-        periodPool.forEach((e) => {
-          if (distinctCards.length >= 4) return;
-          if (seenTeachers.has(e.teacherId) || seenSections.has(e.secId)) return;
-          seenTeachers.add(e.teacherId);
-          seenSections.add(e.secId);
-          distinctCards.push({
-            name: e.teacherName,
-            subject: e.subjectTitle,
-            section: e.secLabel,
-          });
-        });
-        if (distinctCards.length > 0) {
-          liveCards = distinctCards;
-        }
-      }
-    } else if (Array.isArray(faculty) && faculty.length > 0) {
-      // No generated schedule yet, but real faculty/sections/subjects exist in localStorage
-      const firstSec = flatSections[0]
-        ? {
-            label: `Grade ${flatSections[0].grade} – ${flatSections[0].name}`,
-            full: `Grade ${flatSections[0].grade} – ${flatSections[0].name} (${flatSections[0].classification})`,
-          }
-        : { label: "Grade 7 – Section 1", full: "Grade 7 – Section 1 (Regular)" };
-
-      featuredSectionTitle = firstSec.full;
-      const firstTeacherName =
-        faculty[0]?.fullName || faculty[0]?.name || `${faculty[0]?.firstName || ""} ${faculty[0]?.lastName || ""}`.trim();
-      if (firstTeacherName) featuredSectionAdviser = firstTeacherName;
-
-      sectionRows = DEFAULT_PERIOD_TIMES.map((timeStr, idx) => {
-        const t = faculty[idx % faculty.length];
-        const tName = t?.fullName || t?.name || `${t?.firstName || ""} ${t?.lastName || ""}`.trim() || DEFAULT_SECTION_ROWS[idx].teacher;
-        const subj = subjects[idx % Math.max(1, subjects.length)];
-        const sName = subj
-          ? cleanSubjectLabel(subj.subjectName || subj.name || subj.subjectCode || subj.code)
-          : DEFAULT_SECTION_ROWS[idx].subject;
-        return {
-          period: timeStr,
-          subject: sName,
-          teacher: tName,
-          section: firstSec.label,
-          color: ROW_COLORS[idx % ROW_COLORS.length],
-          now: idx === 2,
-        };
-      });
-
-      liveCards = faculty.slice(0, 4).map((t, idx) => {
-        const tName = t?.fullName || t?.name || `${t?.firstName || ""} ${t?.lastName || ""}`.trim() || DEFAULT_LIVE_CARDS[idx].name;
-        const subj = subjects[idx % Math.max(1, subjects.length)];
-        const sName = subj
-          ? cleanSubjectLabel(subj.subjectName || subj.name || subj.subjectCode || subj.code)
-          : DEFAULT_LIVE_CARDS[idx].subject;
-        const sec = flatSections[idx % Math.max(1, flatSections.length)];
-        const secLabel = sec ? `Grade ${sec.grade} – ${sec.name}` : DEFAULT_LIVE_CARDS[idx].section;
-        return {
-          name: tName,
-          subject: sName,
-          section: secLabel,
-        };
-      });
-    }
-
-    return {
-      schoolName: profile?.schoolName || "Diadi National High School",
-      academicYear: (profile?.academicYear || "2026-2027").replace("-", "–"),
-      activeTerm: profile?.activeTerm || profile?.shsActiveTerm || "Term 1",
-      teachersCount,
-      sectionsCount,
-      subjectsCount,
-      conflictsCount: 0,
-      featuredSectionTitle,
-      featuredSectionAdviser,
-      activePeriodLabel: fallback.activePeriodLabel,
-      activePeriodSubtitle: fallback.activePeriodSubtitle,
-      sectionRows,
-      liveCards,
-    };
-  } catch {
-    return fallback;
-  }
-}
+import { getLiveHomepageSnapshot, subscribeTurotugmaSync } from "../publicLiveData";
 
 const MARQUEE_TAGS = [
   "DepEd MATATAG JHS Curriculum",
@@ -379,24 +15,26 @@ const MARQUEE_TAGS = [
 ];
 
 export default function HeroSection() {
-  const [currentTime, setCurrentTime] = useState("09:45 AM");
   const [snapshot, setSnapshot] = useState(() => getLiveHomepageSnapshot());
 
   useEffect(() => {
+    let lastMinuteKey = "";
     const tick = () => {
       const now = new Date();
-      setCurrentTime(now.toLocaleTimeString("en-PH", { hour: "2-digit", minute: "2-digit", hour12: true }));
+      const minuteKey = `${now.getDay()}-${now.getHours()}-${now.getMinutes()}`;
+      if (minuteKey !== lastMinuteKey) {
+        lastMinuteKey = minuteKey;
+        setSnapshot(getLiveHomepageSnapshot(now));
+      }
     };
     tick();
     const id = setInterval(tick, 1000);
-
-    const syncSnapshot = () => setSnapshot(getLiveHomepageSnapshot());
-    window.addEventListener("storage", syncSnapshot);
-    window.addEventListener("turotugma:xampp-remote-update", syncSnapshot);
+    const unsubscribe = subscribeTurotugmaSync(() => {
+      setSnapshot(getLiveHomepageSnapshot(new Date()));
+    });
     return () => {
       clearInterval(id);
-      window.removeEventListener("storage", syncSnapshot);
-      window.removeEventListener("turotugma:xampp-remote-update", syncSnapshot);
+      unsubscribe();
     };
   }, []);
 
@@ -530,7 +168,7 @@ export default function HeroSection() {
                   </p>
                 </div>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <div style={{ display: "flex", alignItems: "center" }}>
                 <span
                   style={{
                     background: "#eaf0fa",
@@ -541,72 +179,88 @@ export default function HeroSection() {
                     padding: "4px 12px",
                   }}
                 >
-                  {snapshot.activePeriodLabel}
-                </span>
-                <span style={{ fontSize: 12, color: "#475569", fontWeight: 700, fontFamily: "monospace" }}>
-                  {currentTime}
+                  {snapshot.hasPublishedSchedule ? `${snapshot.featuredDay || "Monday"} Schedule` : "Not Published"}
                 </span>
               </div>
             </div>
 
             {/* Mini schedule rows */}
             <div style={{ padding: "18px 22px", flex: 1 }}>
-              {snapshot.sectionRows.map((row, i) => (
+              {!snapshot.hasPublishedSchedule || snapshot.sectionRows.length === 0 ? (
                 <div
-                  key={i}
                   style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 12,
-                    background: row.color,
+                    padding: "28px 18px",
+                    textAlign: "center",
+                    background: "#f8fafc",
+                    border: "1px dashed #cbd5e1",
                     borderRadius: 12,
-                    padding: "11px 16px",
-                    marginBottom: 8,
-                    boxShadow: row.now ? "0 0 0 2px #1a3a8c44" : undefined,
+                    color: "#475569",
                   }}
                 >
-                  <span style={{ fontSize: 10.5, fontWeight: 700, color: "#475569", width: 76, flexShrink: 0 }}>
-                    {row.period}
-                  </span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <p
-                      style={{
-                        fontSize: 13,
-                        fontWeight: 700,
-                        color: "#1a2536",
-                        margin: 0,
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {row.subject}
-                    </p>
-                    <p style={{ fontSize: 10.5, color: "#475569", fontWeight: 600, margin: 0 }}>{row.teacher}</p>
-                  </div>
-                  <span style={{ fontSize: 10.5, color: "#64748b", fontWeight: 600 }}>{row.section}</span>
-                  {row.now && (
-                    <span
-                      style={{
-                        fontSize: 9.5,
-                        fontWeight: 800,
-                        background: "#1a3a8c",
-                        color: "#fff",
-                        padding: "2px 8px",
-                        borderRadius: 12,
-                      }}
-                    >
-                      NOW
-                    </span>
-                  )}
+                  <p style={{ margin: 0, fontSize: 13.5, fontWeight: 700, color: "#1a2536" }}>
+                    No Published Timetable Live Yet
+                  </p>
+                  <p style={{ margin: "6px 0 0", fontSize: 12, color: "#64748b", lineHeight: 1.5 }}>
+                    Once the Administrator publishes a schedule, this card displays the real daily periods, subjects, teachers, and configured bell times.
+                  </p>
                 </div>
-              ))}
+              ) : (
+                snapshot.sectionRows.map((row, i) => (
+                  <div
+                    key={i}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 12,
+                      background: row.color,
+                      borderRadius: 12,
+                      padding: "11px 16px",
+                      marginBottom: 8,
+                    }}
+                  >
+                    <span style={{ fontSize: 10.5, fontWeight: 700, color: "#475569", width: 118, flexShrink: 0, whiteSpace: "nowrap" }}>
+                      {row.period}
+                    </span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <p
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 700,
+                          color: "#1a2536",
+                          margin: 0,
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {row.subject}
+                      </p>
+                      <p style={{ fontSize: 10.5, color: "#475569", fontWeight: 600, margin: 0 }}>{row.teacher}</p>
+                    </div>
+                    <span style={{ fontSize: 10.5, color: "#64748b", fontWeight: 600 }}>{row.section}</span>
+                    {row.now && (
+                      <span
+                        style={{
+                          fontSize: 9.5,
+                          fontWeight: 800,
+                          background: "#1a3a8c",
+                          color: "#fff",
+                          padding: "2px 8px",
+                          borderRadius: 12,
+                        }}
+                      >
+                        NOW
+                      </span>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </div>
 
-          {/* RIGHT: Live Multi-Section Period 3 Status + Real System KPIs */}
+          {/* RIGHT: Live Multi-Section Period Status + Real System KPIs */}
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-            {/* Teacher Status Panel — Distinct Sections in Period 3 (Zero Overlap!) */}
+            {/* Teacher Status Panel — Distinct Sections for the Display Period */}
             <div
               style={{
                 background: "#1a3a8c",
@@ -624,6 +278,7 @@ export default function HeroSection() {
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
+                  gap: 8,
                 }}
               >
                 <div>
@@ -631,92 +286,129 @@ export default function HeroSection() {
                     Current Assignment View · Live Across Sections
                   </p>
                   <p style={{ fontSize: 11, color: "#c7d7f4", fontWeight: 500, margin: "3px 0 0 0" }}>
-                    3rd Period · 09:50 AM – 10:50 AM (Conflict-Free)
+                    {snapshot.hasPublishedSchedule
+                      ? snapshot.bellStatus?.subtitle
+                      : "No published schedule is currently active"}
                   </p>
                 </div>
                 <span
                   style={{
                     fontSize: 10,
                     fontWeight: 800,
-                    background: "rgba(34, 197, 94, 0.2)",
-                    color: "#86efac",
-                    border: "1px solid rgba(134, 239, 172, 0.4)",
+                    background: !snapshot.hasPublishedSchedule
+                      ? "rgba(255, 255, 255, 0.14)"
+                      : snapshot.conflictsCount === 0
+                      ? "rgba(34, 197, 94, 0.2)"
+                      : "rgba(245, 158, 11, 0.25)",
+                    color: !snapshot.hasPublishedSchedule
+                      ? "#e2e8f0"
+                      : snapshot.conflictsCount === 0
+                      ? "#86efac"
+                      : "#fde68a",
+                    border: !snapshot.hasPublishedSchedule
+                      ? "1px solid rgba(255, 255, 255, 0.25)"
+                      : snapshot.conflictsCount === 0
+                      ? "1px solid rgba(134, 239, 172, 0.4)"
+                      : "1px solid rgba(253, 230, 138, 0.45)",
                     padding: "3px 8px",
                     borderRadius: 999,
+                    whiteSpace: "nowrap",
                   }}
                 >
-                  0 Overlaps
+                  {!snapshot.hasPublishedSchedule
+                    ? "Not Published"
+                    : snapshot.conflictsCount === 0
+                    ? "0 Conflicts"
+                    : `${snapshot.conflictsCount} Conflict${snapshot.conflictsCount === 1 ? "" : "s"}`}
                 </span>
               </div>
               <div style={{ padding: "14px 18px" }}>
-                {snapshot.liveCards.map((card, i) => (
+                {!snapshot.hasPublishedSchedule || snapshot.liveCards.length === 0 ? (
                   <div
-                    key={i}
                     style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 12,
+                      padding: "24px 16px",
+                      textAlign: "center",
                       background: "rgba(255,255,255,0.06)",
                       borderRadius: 12,
-                      padding: "11px 16px",
-                      marginBottom: 8,
+                      color: "#dbeafe",
+                      fontSize: 12,
+                      lineHeight: 1.5,
                     }}
                   >
+                    {snapshot.hasPublishedSchedule
+                      ? "No published classes are scheduled for this display period."
+                      : "Publish a JHS or SHS schedule to view live teacher-to-section assignments."}
+                  </div>
+                ) : (
+                  snapshot.liveCards.map((card, i) => (
                     <div
+                      key={i}
                       style={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: "50%",
-                        background: "#eaf0fa",
                         display: "flex",
                         alignItems: "center",
-                        justifyContent: "center",
-                        flexShrink: 0,
+                        gap: 12,
+                        background: "rgba(255,255,255,0.06)",
+                        borderRadius: 12,
+                        padding: "11px 16px",
+                        marginBottom: 8,
                       }}
                     >
-                      <FaUser style={{ color: "#1a3a8c", fontWeight: 700, fontSize: 13 }} />
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <p
+                      <div
                         style={{
-                          fontSize: 13,
-                          fontWeight: 700,
-                          color: "#ffffff",
-                          margin: 0,
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
+                          width: 28,
+                          height: 28,
+                          borderRadius: "50%",
+                          background: "#eaf0fa",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          flexShrink: 0,
                         }}
                       >
-                        {card.name}
-                      </p>
-                      <p style={{ fontSize: 10.5, color: "#c7d7f4", margin: 0 }}>{card.subject}</p>
+                        <FaUser style={{ color: "#1a3a8c", fontWeight: 700, fontSize: 13 }} />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <p
+                          style={{
+                            fontSize: 13,
+                            fontWeight: 700,
+                            color: "#ffffff",
+                            margin: 0,
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                          }}
+                        >
+                          {card.name}
+                        </p>
+                        <p style={{ fontSize: 10.5, color: "#c7d7f4", margin: 0 }}>{card.subject}</p>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          color: "#ffffff",
+                          background: "rgba(255,255,255,0.12)",
+                          padding: "3px 9px",
+                          borderRadius: 999,
+                          fontWeight: 600,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {card.section}
+                      </span>
                     </div>
-                    <span
-                      style={{
-                        fontSize: 10.5,
-                        color: "#ffffff",
-                        background: "rgba(255,255,255,0.12)",
-                        padding: "3px 9px",
-                        borderRadius: 999,
-                        fontWeight: 600,
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {card.section}
-                    </span>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
 
             {/* Stats Row (Dynamically synced from active database) */}
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
               {[
-                { label: "TEACHERS PROFILED", value: snapshot.teachersCount },
+                { label: "ACTIVE TEACHERS", value: snapshot.teachersCount },
                 { label: "ACTIVE SECTIONS", value: snapshot.sectionsCount },
                 { label: "SUBJECTS CATALOG", value: snapshot.subjectsCount },
-                { label: "UNRESOLVED CONFLICTS", value: snapshot.conflictsCount },
+                { label: "PUBLISHED CONFLICTS", value: snapshot.hasPublishedSchedule ? snapshot.conflictsCount : "—" },
               ].map((stat, i) => (
                 <div
                   key={i}

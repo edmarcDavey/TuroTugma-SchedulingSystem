@@ -400,7 +400,7 @@ function getPlacementRulesFromConfig(config = {}, scheduleType = "jhs") {
   let fromStorage = [];
   try {
     if (typeof window !== "undefined" && window.localStorage) {
-      const raw = window.localStorage.getItem("turotugma_schedule_config_v3");
+      const raw = window.localStorage.getItem("turotugma_schedule_configurations");
       if (raw) {
         const parsed = JSON.parse(raw);
         fromStorage = [

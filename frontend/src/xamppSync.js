@@ -126,7 +126,20 @@ export async function initXamppSync() {
   const nativeSetItem = window.Storage.prototype.setItem;
   const nativeRemoveItem = window.Storage.prototype.removeItem;
   const rawSetLocalItem = (k, v) => nativeSetItem.call(window.localStorage, k, v);
+  const rawRemoveLocalItem = (k) => nativeRemoveItem.call(window.localStorage, k);
   const pendingTimers = new Map();
+
+  const OPERATIONAL_RESETTABLE_KEYS = new Set([
+    "turotugma_sections_created",
+    "turotugma_section_advisers",
+    "turotugma_published_schedules",
+    "turotugma_schedule_drafts",
+    "turotugma_pinch_hit_assignments",
+    "turotugma_pinch_hit_absences",
+    "turotugma_pinch_hit_cancelled",
+    "turotugma_schedule_unavailable_periods",
+    "turotugma_naming_schemes",
+  ]);
 
   const pushKeyToServer = async (key, value) => {
     try {
@@ -244,6 +257,10 @@ export async function initXamppSync() {
       // Case A: XAMPP Database has records -> apply remote records into this browser
       const changedKeys = [];
       if (remoteKeys.length > 0) {
+        const serverInitialized = Object.prototype.hasOwnProperty.call(
+          remoteItems,
+          "turotugma_school_profile"
+        );
         isApplyingRemoteUpdate = true;
         try {
           remoteKeys.forEach((k) => {
@@ -257,14 +274,27 @@ export async function initXamppSync() {
               }
             }
           });
+
+          if (serverInitialized) {
+            localKeys.forEach((k) => {
+              if (
+                OPERATIONAL_RESETTABLE_KEYS.has(k) &&
+                !Object.prototype.hasOwnProperty.call(remoteItems, k)
+              ) {
+                rawRemoveLocalItem(k);
+                changedKeys.push(k);
+              }
+            });
+          }
         } finally {
           isApplyingRemoteUpdate = false;
         }
 
-        // If this browser has additional keys that don't exist on the server yet, push only those missing keys
+        // If this browser has additional non-resettable keys that don't exist on the server yet, push only those missing keys
         if (isInitialBoot) {
           const missingOnServer = {};
           localKeys.forEach((k) => {
+            if (serverInitialized && OPERATIONAL_RESETTABLE_KEYS.has(k)) return;
             if (!Object.prototype.hasOwnProperty.call(remoteItems, k) && localItems[k]) {
               missingOnServer[k] = localItems[k];
             }

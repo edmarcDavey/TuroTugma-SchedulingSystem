@@ -1,6 +1,13 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import TimeTables from "./TimeTables";
 import SubjectDistributionChecklist, { computeSubjectDistributionMetrics } from "./SubjectDistributionChecklist";
+import {
+  extractBellInfoFromLevelConfig,
+  auditSubjectsCatalogAgainstBell,
+  syncSubjectsArrayToBell,
+  getSlotMinutesForDay,
+  getDepEdMaxPeriodsForBell,
+} from "../bellScheduleMath";
 
 function ConfirmationModal({ open, message, onConfirm, onCancel, title = "Confirmation", confirmLabel = "Confirm", confirmColor = "#2563eb" }) {
   if (!open) return null;
@@ -926,22 +933,53 @@ export default function ScheduleGenerator({ readOnly = false, hideControls = fal
   const shortenedDaysLabel = useMemo(() => formatDayGroupLabel(activeShortenedDays), [activeShortenedDays]);
 
   const regularPeriodMinutes = useMemo(() => {
-    if (!isGeneratorMode || scheduleType !== "jhs") return levelConfig?.periodMinutes?.regular || 50;
-    const isAutoMode = config.jhs.periodStructureMode === "automated" || config.jhs.periodCalculationMode === "automated";
-    if (isAutoMode) {
-      return getGeneratorPeriodMinutes(subjects, scheduleType, levelConfig?.periodMinutes?.regular || 50);
-    }
-    return levelConfig?.periodMinutes?.regular || 50;
-  }, [config.jhs, isGeneratorMode, levelConfig, scheduleType, subjects]);
+    return (
+      Number(levelConfig?.sessions?.regular?.duration) ||
+      Number(levelConfig?.periodMinutes?.regular) ||
+      (scheduleType === "jhs" ? 60 : 50)
+    );
+  }, [levelConfig, scheduleType]);
 
   const shortenedPeriodMinutes = useMemo(() => {
-    if (!isGeneratorMode || scheduleType !== "jhs") return levelConfig?.periodMinutes?.shortened || 45;
-    const isAutoMode = config.jhs.periodStructureMode === "automated" || config.jhs.periodCalculationMode === "automated";
-    if (isAutoMode) {
-      return getGeneratorPeriodMinutes(subjects, scheduleType, levelConfig?.periodMinutes?.shortened || 45);
+    return (
+      Number(levelConfig?.sessions?.shortened?.duration) ||
+      Number(levelConfig?.periodMinutes?.shortened) ||
+      45
+    );
+  }, [levelConfig]);
+
+  const scheduleBellAudit = useMemo(() => {
+    const lvlKey = isJhsSchedule ? "jhs" : "shs";
+    const bellInfo = extractBellInfoFromLevelConfig(levelConfig, lvlKey);
+    return auditSubjectsCatalogAgainstBell(subjects, bellInfo, lvlKey);
+  }, [levelConfig, isJhsSchedule, subjects]);
+
+  const handleQuickSyncSubjectsToBell = () => {
+    if (typeof window === "undefined") return;
+    try {
+      const lvlKey = isJhsSchedule ? "jhs" : "shs";
+      const bellInfo = extractBellInfoFromLevelConfig(levelConfig, lvlKey);
+      const { updatedSubjects, updatedCount, bumpedCount, optimizedCount } = syncSubjectsArrayToBell(
+        subjects,
+        bellInfo,
+        lvlKey,
+        "both"
+      );
+      saveJson(SUBJECTS_STORAGE_KEY, updatedSubjects);
+      window.dispatchEvent(new CustomEvent("turotugma_subjects_updated", { detail: updatedSubjects }));
+      window.dispatchEvent(new Event("turotugma:subjects-updated"));
+      setDataRefreshToken((c) => c + 1);
+      const parts = [];
+      if (bumpedCount > 0) parts.push(`bumped ${bumpedCount} shortfall(s)`);
+      if (optimizedCount > 0) parts.push(`optimized ${optimizedCount} over-allocated`);
+      showNotice(
+        `Synced ${updatedCount} ${lvlKey.toUpperCase()} subject(s) to ${bellInfo.bellSummaryLabel}${parts.length ? ` (${parts.join(", ")})` : ""}.`,
+        "success"
+      );
+    } catch (err) {
+      showNotice("Could not sync subjects to bell configuration.", "error");
     }
-    return levelConfig?.periodMinutes?.shortened || 45;
-  }, [config.jhs, isGeneratorMode, levelConfig, scheduleType, subjects]);
+  };
 
   const regularTimingMap = useMemo(() => {
     const totalMaxRequiredPeriods = calculateMaxGeneratorPeriodsForSections(sections, subjects, scheduleType);
@@ -1791,7 +1829,15 @@ export default function ScheduleGenerator({ readOnly = false, hideControls = fal
 
   const handleGenerateSchedule = ({ showSummaryModal = true } = {}) => {
     if (sections.length === 0) {
-      showNotice("No sections found for this schedule type.", "error");
+      showNotice("No sections configured for this schedule type. Add sections first.", "error");
+      return;
+    }
+    if (subjects.length === 0) {
+      showNotice("No subjects found in the curriculum catalog. Configure subjects first.", "error");
+      return;
+    }
+    if (activeTeachers.length === 0) {
+      showNotice("No active faculty members found. Add teachers first.", "error");
       return;
     }
 
@@ -1900,26 +1946,34 @@ export default function ScheduleGenerator({ readOnly = false, hideControls = fal
     const horizontalContinuityPercent =
       totalMultiDayInstances > 0 ? Math.round((horizontallyAlignedInstances / totalMultiDayInstances) * 100) : 100;
 
+    const levelKey = scheduleType === "jhs" ? "jhs" : "shs";
+    const levelConfig = activeConfig?.[levelKey] || (scheduleType === "jhs" ? activeConfig?.jhs : activeConfig?.shs) || {};
+    const summaryBellInfo = extractBellInfoFromLevelConfig(levelConfig, levelKey);
+    const teacherMinutesCounts = {};
+
     assignedEntries.forEach(([cellKey, asgn]) => {
+      const [, slotId] = splitCellKey(cellKey);
+      const slot = builtSlots.find((s) => s.id === slotId);
+      const slotDay = slot?.day || String(slotId || "").split("-")[0] || "";
+      const slotMins = getSlotMinutesForDay(slotDay, summaryBellInfo);
       if (asgn?.teacherId) {
         teacherPeriodCounts[asgn.teacherId] = (teacherPeriodCounts[asgn.teacherId] || 0) + 1;
+        teacherMinutesCounts[asgn.teacherId] = (teacherMinutesCounts[asgn.teacherId] || 0) + slotMins;
       }
       if (Array.isArray(asgn?.coTeacherIds)) {
         asgn.coTeacherIds.forEach((coTid) => {
           if (coTid) {
             teacherPeriodCounts[coTid] = (teacherPeriodCounts[coTid] || 0) + 1;
+            teacherMinutesCounts[coTid] = (teacherMinutesCounts[coTid] || 0) + slotMins;
           }
         });
       }
     });
 
-    const levelKey = scheduleType === "jhs" ? "jhs" : "shs";
-    const levelConfig = activeConfig?.[levelKey] || (scheduleType === "jhs" ? activeConfig?.jhs : activeConfig?.shs) || {};
     const effectiveConstraints = {
       ...(activeConfig?.constraints || {}),
       ...(levelConfig?.constraints || {}),
     };
-    const maxCap = Number(effectiveConstraints.maxTeachingLoadCap) || 24;
     let balancedCount = 0;
     let underloadCount = 0;
     let overloadCount = 0;
@@ -1927,6 +1981,7 @@ export default function ScheduleGenerator({ readOnly = false, hideControls = fal
 
     activeTeachers.forEach((t) => {
       const p = teacherPeriodCounts[t.id] || 0;
+      const hrs = (teacherMinutesCounts[t.id] || 0) / 60;
       const isAdviser = Boolean(
         t.isClassAdviser ||
         (Array.isArray(t.ancillaryAssignments) && t.ancillaryAssignments.some((a) => String(a).toLowerCase().includes("adviser")))
@@ -1941,14 +1996,14 @@ export default function ScheduleGenerator({ readOnly = false, hideControls = fal
           return l.includes("drrm") || l.includes("ict") || l.includes("custodian") || l.includes("guidance") || l.includes("registrar") || l.includes("canteen") || l.includes("testing");
         })
       );
-      const targetMin = isPartTime ? 10 : (isAdviser ? 14 : (isMajorAncillary ? 10 : 14));
-      const targetMax = isPartTime ? 20 : (isAdviser ? 25 : (isMajorAncillary ? 26 : 30));
+      const targetMinHrs = isPartTime ? 10 : (isAdviser ? 14 : (isMajorAncillary ? 10 : 14));
+      const targetMaxHrs = isPartTime ? 20 : (isAdviser ? 25 : (isMajorAncillary ? 26 : 30));
 
       if (p === 0) {
         unassignedCount += 1;
-      } else if (p > targetMax) {
+      } else if (hrs > targetMaxHrs + 0.01) {
         overloadCount += 1;
-      } else if (p >= targetMin) {
+      } else if (hrs >= targetMinHrs) {
         balancedCount += 1;
       } else {
         underloadCount += 1;
@@ -5726,21 +5781,36 @@ export default function ScheduleGenerator({ readOnly = false, hideControls = fal
               </div>
 
               {/* Right: Primary Lifecycle Actions — Always on the same single line */}
+              {(() => {
+                const missingGenPrereqs = [
+                  sections.length === 0 ? "sections" : null,
+                  subjects.length === 0 ? "subjects" : null,
+                  activeTeachersForSchedule.length === 0 ? "faculty" : null,
+                ].filter(Boolean);
+                const cannotGenerate = readOnly || missingGenPrereqs.length > 0;
+                return (
               <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "nowrap", flexShrink: 0 }}>
                 <button
                   type="button"
                   onClick={() => handleGenerateSchedule()}
+                  title={
+                    missingGenPrereqs.length > 0
+                      ? `Configure ${missingGenPrereqs.join(", ")} before generating a schedule`
+                      : "Run automated schedule generator"
+                  }
                   style={{
                     ...primaryActionStyle(),
                     height: 34,
                     padding: "0 13px",
                     background: "linear-gradient(135deg, #3B4197 0%, #2563eb 100%)",
-                    boxShadow: "0 2px 6px rgba(59, 65, 151, 0.25)",
+                    boxShadow: cannotGenerate ? "none" : "0 2px 6px rgba(59, 65, 151, 0.25)",
                     fontWeight: 800,
                     fontSize: 12,
                     whiteSpace: "nowrap",
+                    opacity: cannotGenerate ? 0.55 : 1,
+                    cursor: cannotGenerate ? "not-allowed" : "pointer",
                   }}
-                  disabled={readOnly}
+                  disabled={cannotGenerate}
                 >
                   <ActionButtonLabel icon={<GenerateIcon />}>
                     {schedule ? "Re-Generate" : "Generate"}
@@ -5836,6 +5906,8 @@ export default function ScheduleGenerator({ readOnly = false, hideControls = fal
                   <ActionButtonLabel icon={<RefreshIcon />}>Refresh</ActionButtonLabel>
                 </button>
               </div>
+                );
+              })()}
             </div>
 
             {/* Row 2: Unified Segmented Inspector & Diagnostics Bar */}
@@ -6162,6 +6234,73 @@ export default function ScheduleGenerator({ readOnly = false, hideControls = fal
           <span>{notice.text}</span>
         </div>
       ) : null}
+
+      {(scheduleBellAudit.shortfallSubjects.length > 0 ||
+        scheduleBellAudit.overallocatedSubjects.length > 0 ||
+        scheduleBellAudit.overflowingTracks.length > 0) && !readOnly && (
+        <div
+          style={{
+            marginBottom: 12,
+            background: scheduleBellAudit.overflowingTracks.length > 0
+              ? "#fef2f2"
+              : scheduleBellAudit.shortfallSubjects.length > 0
+                ? "#fffbeb"
+                : "#eef2ff",
+            border: scheduleBellAudit.overflowingTracks.length > 0
+              ? "1.5px solid #f87171"
+              : scheduleBellAudit.shortfallSubjects.length > 0
+                ? "1.5px solid #f59e0b"
+                : "1.5px solid #818cf8",
+            borderRadius: 12,
+            padding: "10px 14px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <div style={{ fontSize: 12.5, color: "#1e293b", lineHeight: 1.45 }}>
+            <strong style={{ color: "#1f2c6f" }}>
+              Bell &amp; Curriculum Check ({scheduleBellAudit.bellInfo.bellSummaryLabel} • {scheduleBellAudit.weeklyBellCapacity} slots/wk):
+            </strong>{" "}
+            {scheduleBellAudit.shortfallSubjects.length > 0 && (
+              <span>
+                <strong>{scheduleBellAudit.shortfallSubjects.length}</strong> subject(s) under DepEd weekly minutes (e.g.{" "}
+                {scheduleBellAudit.shortfallSubjects.slice(0, 3).map((s) => `${s.subjectCode} ${s.weeklyLabel}`).join(", ")}).{" "}
+              </span>
+            )}
+            {scheduleBellAudit.overallocatedSubjects.length > 0 && (
+              <span>
+                <strong>{scheduleBellAudit.overallocatedSubjects.length}</strong> subject(s) can be optimized down (e.g.{" "}
+                {scheduleBellAudit.overallocatedSubjects.slice(0, 3).map((s) => `${s.subjectCode} ${s.classes}×→${s.recommendedClasses}×`).join(", ")}).{" "}
+              </span>
+            )}
+            {scheduleBellAudit.overflowingTracks.length > 0 && (
+              <span style={{ color: "#991b1b", fontWeight: 700 }}>
+                Weekly slots overflow for {scheduleBellAudit.overflowingTracks.map((t) => `${t.trackName} (${t.slots}/${t.capacity})`).join(", ")}.
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleQuickSyncSubjectsToBell}
+            style={{
+              border: "none",
+              background: "#1f2c6f",
+              color: "#ffffff",
+              borderRadius: 8,
+              padding: "7px 14px",
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            Sync Subjects to Bell
+          </button>
+        </div>
+      )}
 
       <div className={previewDraftModal ? "turotugma-no-print" : ""} style={{ display: "grid", gridTemplateColumns: "1fr", gap: 12 }}>
         <div style={{ background: "#ffffff", border: "1px solid #e3e7ef", borderRadius: 14, padding: 12, minWidth: 0 }}>
@@ -7802,6 +7941,7 @@ function generateSchedule({ scheduleType, sections, slots, subjects, activeTeach
 
       const enforceCap = config?.constraints?.enforceMaxLoadCap !== false;
       const maxCap = config?.constraints?.maxTeachingLoadCap || 24;
+      const bellInfoForCap = extractBellInfoFromLevelConfig(levelConfig, levelKey);
       const isTeacherAdviser = (t) => Boolean(
         t?.isClassAdviser ||
         (Array.isArray(t?.ancillaryAssignments) && t.ancillaryAssignments.some((a) => String(a).toLowerCase().includes("adviser")))
@@ -7810,10 +7950,22 @@ function generateSchedule({ scheduleType, sections, slots, subjects, activeTeach
         (t?.workingArrangement && String(t.workingArrangement).toLowerCase().includes("part")) ||
         (t?.employmentStatus && String(t.employmentStatus).toLowerCase().includes("part"))
       );
-      const getTeacherLoadCap = (t) => {
-        if (isTeacherPartTime(t)) return 16;
-        return isTeacherAdviser(t) ? Math.min(25, Math.max(maxCap, 24)) : Math.max(maxCap, 24);
-      };
+      const isTeacherMajorAncillary = (t) => Boolean(
+        Array.isArray(t?.ancillaryAssignments) && t.ancillaryAssignments.some((a) => {
+          const l = String(a).toLowerCase();
+          return l.includes("drrm") || l.includes("ict") || l.includes("custodian") || l.includes("guidance") || l.includes("registrar") || l.includes("canteen") || l.includes("testing");
+        })
+      );
+      const getTeacherLoadCap = (t) =>
+        getDepEdMaxPeriodsForBell(
+          {
+            isAdviser: isTeacherAdviser(t),
+            isPartTime: isTeacherPartTime(t),
+            isMajorAncillary: isTeacherMajorAncillary(t),
+          },
+          bellInfoForCap,
+          maxCap
+        );
 
       // Check if this section already has an assigned teacher for this subject (for section continuity)
       // Note: The section's Class Adviser is bound strictly to HGP / Homeroom subjects (wherever HGP is plotted in the week),
@@ -9144,6 +9296,9 @@ function evaluateSchedule({ assignments, sections, slots, subjects, teachers, sc
   const conflictDetails = [];
   const conflictDetailKeys = new Set();
   const teacherLoadCount = new Map();
+  const teacherLoadMinutes = new Map();
+  const evalLevelKey = scheduleType === "jhs" ? "jhs" : "shs";
+  const evalBellInfo = extractBellInfoFromLevelConfig(config?.[evalLevelKey] || {}, evalLevelKey);
   const sectionSubjectUsage = new Map();
   const sectionSpecializedSubjectUsage = new Map();
 
@@ -9364,9 +9519,11 @@ function evaluateSchedule({ assignments, sections, slots, subjects, teachers, sc
     );
     const isAdvisoryHGP = isTeacherAdviser && isHomeroomOrAdvisorySubject(subject);
     if (!isAdvisoryHGP) {
+      const evalSlotMins = getSlotMinutesForDay(slot?.day, evalBellInfo);
       allAssignedTeacherIdsInCell.forEach((tId) => {
         if (tId) {
           teacherLoadCount.set(tId, (teacherLoadCount.get(tId) || 0) + 1);
+          teacherLoadMinutes.set(tId, (teacherLoadMinutes.get(tId) || 0) + evalSlotMins);
         }
       });
     }
@@ -9668,6 +9825,7 @@ function evaluateSchedule({ assignments, sections, slots, subjects, teachers, sc
   const teacherLoadPercent = {};
   teachers.forEach((teacher) => {
     const loadCount = teacherLoadCount.get(teacher.id) || 0;
+    const loadMins = teacherLoadMinutes.get(teacher.id) || 0;
     const isAdviser = Boolean(
       teacher.isClassAdviser ||
       (Array.isArray(teacher.ancillaryAssignments) && teacher.ancillaryAssignments.some((a) => String(a).toLowerCase().includes("adviser")))
@@ -9676,13 +9834,24 @@ function evaluateSchedule({ assignments, sections, slots, subjects, teachers, sc
       (teacher.workingArrangement && String(teacher.workingArrangement).toLowerCase().includes("part")) ||
       (teacher.employmentStatus && String(teacher.employmentStatus).toLowerCase().includes("part"))
     );
-    // DepEd DO 005, s. 2024: Statutory max contact teaching is ~20-25 periods/week (4-5 classes/day)
+    const isMajorAncillary = Boolean(
+      Array.isArray(teacher.ancillaryAssignments) && teacher.ancillaryAssignments.some((a) => {
+        const l = String(a).toLowerCase();
+        return l.includes("drrm") || l.includes("ict") || l.includes("custodian") || l.includes("guidance") || l.includes("registrar") || l.includes("canteen") || l.includes("testing");
+      })
+    );
     const maxCap = Number(config?.constraints?.maxTeachingLoadCap) || MAX_TEACHER_LOAD_BASE;
-    let baseCap = isAdviser ? Math.max(16, maxCap - 4) : maxCap;
-    if (isPartTime) {
-      baseCap = Math.max(8, Math.round(baseCap * 0.5));
+    const periodCap = getDepEdMaxPeriodsForBell(
+      { isAdviser, isPartTime, isMajorAncillary },
+      evalBellInfo,
+      maxCap
+    );
+    if (evalBellInfo.avgSlotMinutes < 55) {
+      const targetMins = isPartTime ? 1200 : isAdviser ? 1500 : isMajorAncillary ? 1560 : 1800;
+      teacherLoadPercent[teacher.id] = Math.round((loadMins / targetMins) * 100);
+    } else {
+      teacherLoadPercent[teacher.id] = Math.round((loadCount / (periodCap || 1)) * 100);
     }
-    teacherLoadPercent[teacher.id] = Math.round((loadCount / (baseCap || 1)) * 100);
   });
 
   return {
@@ -10046,40 +10215,43 @@ function extractDaysFromLevelConfig(levelConfig) {
 
 function buildSlots(scheduleType, config, options = {}) {
   const levelConfig = scheduleType === "jhs" ? config.jhs : config.shs;
-  const { regularDays, shortenedDays, daySequence } = extractDaysFromLevelConfig(levelConfig);
+  const { shortenedDays, daySequence } = extractDaysFromLevelConfig(levelConfig);
 
   if (scheduleType === "jhs") {
-    const regularPeriodMinutes = options.deriveJhsPeriods
-      ? getGeneratorPeriodMinutes(options.subjects, scheduleType, levelConfig?.periodMinutes?.regular || 50)
-      : (levelConfig?.periodMinutes?.regular || 50);
-    const shortenedPeriodMinutes = options.deriveJhsPeriods
-      ? getGeneratorPeriodMinutes(options.subjects, scheduleType, levelConfig?.periodMinutes?.shortened || 45)
-      : (levelConfig?.periodMinutes?.shortened || 45);
+    // Bell Config is authoritative: always honor sessions.regular / sessions.shortened durations
+    const regularPeriodMinutes =
+      Number(levelConfig?.sessions?.regular?.duration) ||
+      Number(levelConfig?.periodMinutes?.regular) ||
+      60;
+    const shortenedPeriodMinutes =
+      Number(levelConfig?.sessions?.shortened?.duration) ||
+      Number(levelConfig?.periodMinutes?.shortened) ||
+      45;
 
     const isAutomated = (levelConfig?.periodStructureMode || levelConfig?.periodCalculationMode || "automated") === "automated";
-    const maxPeriods = !isAutomated
-      ? Math.max(
-          Number(levelConfig?.sessions?.regular?.manualPeriodCount || levelConfig?.periods?.regular || levelConfig?.manualPeriodCount || 8),
-          Number(levelConfig?.sessions?.shortened?.manualPeriodCount || levelConfig?.periods?.shortened || levelConfig?.periods?.special || levelConfig?.manualPeriodCount || 6),
-          1
-        )
-      : Math.max(
-          getDerivedJhsPeriodCount(levelConfig, "regular", regularPeriodMinutes, options.subjects),
-          getDerivedJhsPeriodCount(levelConfig, "shortened", shortenedPeriodMinutes, options.subjects),
-          1
-        );
+    const regPeriodsCount = !isAutomated
+      ? Math.max(1, Math.min(10, Number(levelConfig?.sessions?.regular?.manualPeriodCount || levelConfig?.periods?.regular || levelConfig?.manualPeriodCount || 8)))
+      : getDerivedJhsPeriodCount(levelConfig, "regular", regularPeriodMinutes, options.subjects);
+    const shortPeriodsCount = !isAutomated
+      ? Math.max(1, Math.min(10, Number(levelConfig?.sessions?.shortened?.manualPeriodCount || levelConfig?.periods?.shortened || levelConfig?.periods?.special || levelConfig?.manualPeriodCount || 6)))
+      : getDerivedJhsPeriodCount(levelConfig, "shortened", shortenedPeriodMinutes, options.subjects);
+    const maxPeriods = Math.max(regPeriodsCount, shortPeriodsCount, 1);
     const result = [];
     const baseCursor = parseTimeToMinutes(levelConfig.schoolStartTime || "07:30");
 
     if (options.deriveJhsPeriods) {
       const days = daySequence.length ? daySequence : ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+      const regBreaks = levelConfig?.sessions?.regular?.breaks || levelConfig?.breaks;
+      const shortBreaks = levelConfig?.sessions?.shortened?.breaks || levelConfig?.breaks;
 
       days.forEach((day) => {
         const isShortenedDay = shortenedDays.includes(day);
         const periodMinutes = isShortenedDay ? shortenedPeriodMinutes : regularPeriodMinutes;
+        const dayPeriodCount = isShortenedDay ? shortPeriodsCount : regPeriodsCount;
+        const dayBreaks = isShortenedDay ? shortBreaks : regBreaks;
         let dayCursor = baseCursor;
 
-        for (let period = 1; period <= maxPeriods; period += 1) {
+        for (let period = 1; period <= dayPeriodCount; period += 1) {
           const start = minutesToTime(dayCursor);
           const endMinutes = dayCursor + periodMinutes;
           const end = minutesToTime(endMinutes);
@@ -10096,7 +10268,7 @@ function buildSlots(scheduleType, config, options = {}) {
 
           dayCursor = endMinutes;
 
-          getEnabledBreaks(levelConfig.breaks).forEach((entry) => {
+          getEnabledBreaks(dayBreaks).forEach((entry) => {
             if (entry.afterPeriod === period) {
               dayCursor += entry.duration;
             }
@@ -10109,7 +10281,7 @@ function buildSlots(scheduleType, config, options = {}) {
 
     for (let period = 1; period <= maxPeriods; period += 1) {
       const start = minutesToTime(baseCursor);
-      const endMinutes = baseCursor + levelConfig.periodMinutes.regular;
+      const endMinutes = baseCursor + regularPeriodMinutes;
       const end = minutesToTime(endMinutes);
 
       result.push({
@@ -10124,7 +10296,7 @@ function buildSlots(scheduleType, config, options = {}) {
 
       baseCursor = endMinutes;
 
-      getEnabledBreaks(levelConfig.breaks).forEach((entry) => {
+      getEnabledBreaks(levelConfig?.sessions?.regular?.breaks || levelConfig.breaks).forEach((entry) => {
         if (entry.afterPeriod === period) {
           baseCursor += entry.duration;
         }
@@ -10135,20 +10307,28 @@ function buildSlots(scheduleType, config, options = {}) {
   }
 
   const isShsAutomated = (levelConfig?.periodStructureMode || levelConfig?.periodCalculationMode || "automated") === "automated";
-  const shsMaxPeriods = !isShsAutomated
-    ? Math.max(Number(levelConfig?.sessions?.regular?.manualPeriodCount || levelConfig?.periods?.regular || levelConfig?.periods?.default || 8), 1)
-    : (scheduleType === "jhs"
-      ? Math.max(levelConfig.periods.regular, levelConfig.periods.special)
-      : Math.max(levelConfig.periods.default, ...Object.values(levelConfig.periods.track || {})));
+  const shsRegDur = Number(levelConfig?.sessions?.regular?.duration || levelConfig?.periodMinutes?.regular || 50);
+  const shsShortDur = Number(levelConfig?.sessions?.shortened?.duration || levelConfig?.periodMinutes?.shortened || 45);
+  const shsRegPeriods = !isShsAutomated
+    ? Math.max(1, Math.min(10, Number(levelConfig?.sessions?.regular?.manualPeriodCount || levelConfig?.periods?.regular || levelConfig?.periods?.default || 7)))
+    : Math.max(levelConfig.periods?.default || 7, ...Object.values(levelConfig.periods?.track || {}));
+  const shsShortPeriods = !isShsAutomated
+    ? Math.max(1, Math.min(10, Number(levelConfig?.sessions?.shortened?.manualPeriodCount || levelConfig?.periods?.shortened || 6)))
+    : shsRegPeriods;
 
   const result = [];
+  const shsStartCursor = parseTimeToMinutes(levelConfig?.schoolStartTime || "07:30");
+  const shsRegBreaks = levelConfig?.sessions?.regular?.breaks || levelConfig?.breaks;
+  const shsShortBreaks = levelConfig?.sessions?.shortened?.breaks || levelConfig?.breaks;
 
   daySequence.forEach((day) => {
     const sessionType = shortenedDays.includes(day) ? "shortened" : "regular";
-    const periodMinutes = sessionType === "shortened" ? levelConfig.periodMinutes.shortened : levelConfig.periodMinutes.regular;
-    let cursor = parseTimeToMinutes("07:30");
+    const periodMinutes = sessionType === "shortened" ? shsShortDur : shsRegDur;
+    const dayPeriodCount = sessionType === "shortened" ? shsShortPeriods : shsRegPeriods;
+    const dayBreaks = sessionType === "shortened" ? shsShortBreaks : shsRegBreaks;
+    let cursor = shsStartCursor;
 
-    for (let period = 1; period <= shsMaxPeriods; period += 1) {
+    for (let period = 1; period <= dayPeriodCount; period += 1) {
       const start = minutesToTime(cursor);
       const endMinutes = cursor + periodMinutes;
       const end = minutesToTime(endMinutes);
@@ -10165,7 +10345,7 @@ function buildSlots(scheduleType, config, options = {}) {
 
       cursor = endMinutes;
 
-      getEnabledBreaks(levelConfig.breaks).forEach((entry) => {
+      getEnabledBreaks(dayBreaks).forEach((entry) => {
         if (entry.afterPeriod === period) {
           cursor += entry.duration;
         }
@@ -10482,7 +10662,10 @@ function buildJhsPeriodTimingMap(jhsConfig, sessionType, options = {}) {
     timingMap.set(period, { start, end });
     cursor = endMinutes;
 
-    getEnabledBreaks(jhsConfig?.breaks).forEach((entry) => {
+    const sessionBreaks = isShortened
+      ? (jhsConfig?.sessions?.shortened?.breaks || jhsConfig?.breaks)
+      : (jhsConfig?.sessions?.regular?.breaks || jhsConfig?.breaks);
+    getEnabledBreaks(sessionBreaks).forEach((entry) => {
       if (entry.afterPeriod === period) {
         cursor += entry.duration;
       }

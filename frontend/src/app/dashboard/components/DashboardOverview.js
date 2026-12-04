@@ -32,19 +32,31 @@ export default function DashboardOverview() {
 
     window.addEventListener("turotugma:schedule-updated", refreshData);
     window.addEventListener("turotugma:faculty-updated", refreshData);
+    window.addEventListener("turotugma_faculty_updated", refreshData);
     window.addEventListener("turotugma:subjects-updated", refreshData);
+    window.addEventListener("turotugma_subjects_updated", refreshData);
     window.addEventListener("turotugma:sections-updated", refreshData);
+    window.addEventListener("turotugma_sections_updated", refreshData);
     window.addEventListener("turotugma:config-updated", refreshData);
+    window.addEventListener("turotugma_config_updated", refreshData);
+    window.addEventListener("turotugma_schedule_configurations_updated", refreshData);
     window.addEventListener("turotugma:profile-updated", refreshData);
+    window.addEventListener("turotugma:xampp-remote-update", refreshData);
     window.addEventListener("storage", refreshData);
 
     return () => {
       window.removeEventListener("turotugma:schedule-updated", refreshData);
       window.removeEventListener("turotugma:faculty-updated", refreshData);
+      window.removeEventListener("turotugma_faculty_updated", refreshData);
       window.removeEventListener("turotugma:subjects-updated", refreshData);
+      window.removeEventListener("turotugma_subjects_updated", refreshData);
       window.removeEventListener("turotugma:sections-updated", refreshData);
+      window.removeEventListener("turotugma_sections_updated", refreshData);
       window.removeEventListener("turotugma:config-updated", refreshData);
+      window.removeEventListener("turotugma_config_updated", refreshData);
+      window.removeEventListener("turotugma_schedule_configurations_updated", refreshData);
       window.removeEventListener("turotugma:profile-updated", refreshData);
+      window.removeEventListener("turotugma:xampp-remote-update", refreshData);
       window.removeEventListener("storage", refreshData);
     };
   }, []);
@@ -59,7 +71,7 @@ export default function DashboardOverview() {
       color: "#3B4197",
     },
     {
-      label: "Underload (< 20h)",
+      label: "Underload (< 15h)",
       count: loadSummary.underload,
       pct: Math.round((loadSummary.underload / totalTeachersForPct) * 100),
       color: "#818cf8",
@@ -87,18 +99,33 @@ export default function DashboardOverview() {
 
   const publishedRow = (analytics.scheduleStatusRows || []).find((r) => r.label === "Published");
   const versionRow = (analytics.scheduleStatusRows || []).find((r) => r.label === "Current Version");
-  const activeScheduleRow = (analytics.scheduleStatusRows || []).find((r) => r.label === "Active Schedule");
+  const lastUpdatedRow = (analytics.scheduleStatusRows || []).find((r) => r.label === "Last Updated");
+  const versionText = versionRow?.value && versionRow.value !== "No draft" ? versionRow.value : "";
+  const lastUpdatedText =
+    lastUpdatedRow?.value && lastUpdatedRow.value !== "No data yet" && lastUpdatedRow.value !== "Based on current records"
+      ? lastUpdatedRow.value
+      : "";
 
-  // Also check localStorage directly for published schedules or saved drafts so Step 5 & Step 6 update live immediately
+  // Check localStorage scoped by offeredLevels so Step 5 & Step 6 update live accurately
   let hasStoredPublished = false;
   let hasStoredDraft = false;
+  const offeredLevels = analytics.offeredLevels || "both";
+  const isLevelAllowed = (st) => {
+    if (!offeredLevels || offeredLevels === "both") return true;
+    const isShs = String(st || "").trim().toLowerCase().startsWith("shs");
+    return offeredLevels === "jhs_only" ? !isShs : isShs;
+  };
   try {
     const pubRaw = window.localStorage.getItem("turotugma_published_schedules");
     if (pubRaw) {
       const parsedPub = JSON.parse(pubRaw);
       if (parsedPub && typeof parsedPub === "object") {
-        hasStoredPublished = Object.values(parsedPub).some(
-          (item) => item && item.assignments && Object.keys(item.assignments).length > 0
+        hasStoredPublished = Object.entries(parsedPub).some(
+          ([k, item]) =>
+            item &&
+            isLevelAllowed(item.scheduleType || k) &&
+            item.assignments &&
+            Object.keys(item.assignments).length > 0
         );
       }
     }
@@ -108,8 +135,9 @@ export default function DashboardOverview() {
       if (Array.isArray(parsedDrafts)) {
         hasStoredDraft = parsedDrafts.some(
           (d) =>
-            (d?.schedule?.assignments && Object.keys(d.schedule.assignments).length > 0) ||
-            (d?.assignments && Object.keys(d.assignments).length > 0)
+            isLevelAllowed(d?.scheduleType || d?.schedule?.scheduleType) &&
+            ((d?.schedule?.assignments && Object.keys(d.schedule.assignments).length > 0) ||
+              (d?.assignments && Object.keys(d.assignments).length > 0))
         );
       }
     }
@@ -130,12 +158,20 @@ export default function DashboardOverview() {
       versionRow.value !== "No draft" &&
       versionRow.value !== "No Active Draft");
 
+  const canGenerateSchedule = sectionsCount > 0 && subjectsCount > 0 && teachersCount > 0;
+  const missingPrereqs = [
+    sectionsCount === 0 ? "sections" : null,
+    subjectsCount === 0 ? "subjects" : null,
+    teachersCount === 0 ? "faculty" : null,
+  ].filter(Boolean);
+
   const workflowSteps = [
     {
       num: 1,
       title: "School & Bell Config",
       detail: "Identity, periods & DO 005 rules",
       ready: true,
+      locked: false,
       url: "/dashboard?tab=school-profile",
     },
     {
@@ -143,6 +179,7 @@ export default function DashboardOverview() {
       title: "Sections & Themes",
       detail: sectionsCount > 0 ? `${sectionsCount} Sections configured` : "Add sections & naming themes",
       ready: sectionsCount > 0,
+      locked: false,
       url: "/dashboard?tab=sections",
     },
     {
@@ -150,6 +187,7 @@ export default function DashboardOverview() {
       title: "Curriculum Subjects",
       detail: subjectsCount > 0 ? `${subjectsCount} Subjects in catalog` : "Configure subjects catalog",
       ready: subjectsCount > 0,
+      locked: false,
       url: "/dashboard?tab=subjects",
     },
     {
@@ -157,28 +195,40 @@ export default function DashboardOverview() {
       title: "Faculty Roster",
       detail: teachersCount > 0 ? `${teachersCount} Teachers profiled` : "Add or import faculty",
       ready: teachersCount > 0,
+      locked: false,
       url: "/dashboard?tab=faculty",
     },
     {
       num: 5,
       title: "Generate Schedule",
-      detail: hasDraftOrPublished && conflictsCount === 0
-        ? "Conflict-free draft ready"
-        : conflictsCount > 0
-          ? `${conflictsCount} conflict(s) to resolve`
-          : "Run automated generator",
-      ready: Boolean(hasDraftOrPublished && conflictsCount === 0),
+      locked: !canGenerateSchedule,
+      detail: !canGenerateSchedule
+        ? `Requires ${missingPrereqs.join(", ")}`
+        : hasDraftOrPublished && conflictsCount === 0
+          ? `${versionText ? `${versionText} • ` : ""}Conflict-free`
+          : conflictsCount > 0
+            ? `${versionText ? `${versionText} • ` : ""}${conflictsCount} conflict(s) to resolve`
+            : "Run automated generator",
+      ready: Boolean(canGenerateSchedule && hasDraftOrPublished && conflictsCount === 0),
       url: "/dashboard?tab=schedule-generator",
     },
     {
       num: 6,
       title: "Publish Timetables",
-      detail: isPublished ? "Published & live" : "Publish master schedule",
-      ready: isPublished,
+      locked: !canGenerateSchedule || !hasDraftOrPublished,
+      detail: !canGenerateSchedule
+        ? "Complete setup & generate first"
+        : isPublished
+          ? `Published & live${lastUpdatedText ? ` (${lastUpdatedText})` : ""}`
+          : hasDraftOrPublished
+            ? `Ready to publish${lastUpdatedText ? ` (${lastUpdatedText})` : ""}`
+            : "Generate a schedule first",
+      ready: Boolean(canGenerateSchedule && isPublished),
       url: "/dashboard?tab=time-tables",
     },
   ];
 
+  const firstNextStep = workflowSteps.find((s) => !s.ready && !s.locked) || null;
   const completedStepsCount = workflowSteps.filter((s) => s.ready).length;
   const [showPipeline, setShowPipeline] = useState(true);
 
@@ -275,20 +325,65 @@ export default function DashboardOverview() {
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
-            {workflowSteps.map((step) => (
+            {workflowSteps.map((step) => {
+              const isNextStep = Boolean(firstNextStep && step.num === firstNextStep.num);
+              const badgeText = step.ready
+                ? "READY"
+                : step.locked
+                  ? "LOCKED"
+                  : isNextStep
+                    ? "NEXT"
+                    : "PENDING";
+              const cardBorder = step.ready
+                ? "1px solid #bbf7d0"
+                : isNextStep
+                  ? "1.5px solid #f59e0b"
+                  : step.locked
+                    ? "1px solid #e2e8f0"
+                    : "1px solid #cbd5e1";
+              const cardBg = step.ready
+                ? "#f8fafc"
+                : isNextStep
+                  ? "#fffbeb"
+                  : step.locked
+                    ? "#f8fafc"
+                    : "#ffffff";
+              const stepColor = step.ready
+                ? "#3B4197"
+                : isNextStep
+                  ? "#b45309"
+                  : step.locked
+                    ? "#94a3b8"
+                    : "#475569";
+              const badgeStyle = step.ready
+                ? { background: "#dcfce7", color: "#166534" }
+                : step.locked
+                  ? { background: "#f1f5f9", color: "#64748b" }
+                  : isNextStep
+                    ? { background: "#fef3c7", color: "#92400e" }
+                    : { background: "#eef2ff", color: "#475569" };
+              const targetUrl = step.locked ? (firstNextStep?.url || step.url) : step.url;
+
+              return (
               <div
                 key={step.num}
                 role="button"
                 tabIndex={0}
-                onClick={() => navigateToDashboardUrl(step.url)}
+                title={
+                  step.locked && firstNextStep
+                    ? `Locked — complete ${missingPrereqs.join(", ")} first (opens ${firstNextStep.title})`
+                    : step.detail
+                }
+                onClick={() => navigateToDashboardUrl(targetUrl)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") navigateToDashboardUrl(step.url);
+                  if (e.key === "Enter" || e.key === " ") navigateToDashboardUrl(targetUrl);
                 }}
                 style={{
                   padding: "10px 12px",
                   borderRadius: 10,
-                  border: step.ready ? "1px solid #bbf7d0" : "1.5px solid #fde68a",
-                  background: step.ready ? "#f8fafc" : "#fffbeb",
+                  border: cardBorder,
+                  background: cardBg,
+                  opacity: step.locked ? 0.72 : 1,
                   cursor: "pointer",
                   display: "flex",
                   flexDirection: "column",
@@ -297,7 +392,7 @@ export default function DashboardOverview() {
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <span style={{ fontSize: 10.5, fontWeight: 800, color: step.ready ? "#3B4197" : "#b45309" }}>
+                  <span style={{ fontSize: 10.5, fontWeight: 800, color: stepColor }}>
                     STEP {step.num}
                   </span>
                   <span
@@ -306,21 +401,21 @@ export default function DashboardOverview() {
                       fontWeight: 800,
                       padding: "1px 6px",
                       borderRadius: 999,
-                      background: step.ready ? "#dcfce7" : "#fef3c7",
-                      color: step.ready ? "#166534" : "#92400e",
+                      ...badgeStyle,
                     }}
                   >
-                    {step.ready ? "READY" : "NEXT"}
+                    {badgeText}
                   </span>
                 </div>
-                <div style={{ fontSize: 12.5, fontWeight: 800, color: "#1e293b" }}>
+                <div style={{ fontSize: 12.5, fontWeight: 800, color: step.locked ? "#64748b" : "#1e293b" }}>
                   {step.title}
                 </div>
                 <div style={{ fontSize: 11, color: "#64748b", lineHeight: 1.3 }}>
                   {step.detail}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -474,20 +569,22 @@ export default function DashboardOverview() {
           <div>
             <h2 style={{ margin: 0, fontSize: 16, color: "#1f2c6f" }}>Teachers & Assigned Classes by Subject Area</h2>
             <span style={{ fontSize: 11.5, color: "#64748b", fontWeight: 500 }}>
-              How your {loadSummary.total} teachers are utilized across subject departments (Unassigned = extra/SHS faculty not needed once 100% of section classes are filled)
+              Active teacher workload distribution across subject departments ({loadSummary.total} active{loadSummary.unassigned > 0 ? ` • ${loadSummary.unassigned} unassigned` : ""})
             </span>
           </div>
           <span
-            style={{ color: "#3B4197", fontSize: 12, cursor: "pointer", fontWeight: 700, background: "#e0e7ff", padding: "4px 10px", borderRadius: 6 }}
-            onClick={() => navigateToDashboardUrl("/dashboard?tab=school-profile")}
-            tabIndex={0}
-            role="button"
-            aria-label="Configure Workload Policy"
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") navigateToDashboardUrl("/dashboard?tab=school-profile");
+            style={{
+              color: "#3B4197",
+              fontSize: 11.5,
+              fontWeight: 700,
+              background: "#eef2ff",
+              border: "1px solid #c7d2fe",
+              padding: "4px 10px",
+              borderRadius: 99,
+              whiteSpace: "nowrap",
             }}
           >
-            Configure Workload Policy →
+            {departments.reduce((sum, d) => sum + (Number(d.totalPeriods) || 0), 0)} Assigned Periods
           </span>
         </div>
 
@@ -548,32 +645,7 @@ export default function DashboardOverview() {
         </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 14 }}>
-        {/* Schedule Status Card */}
-        <div style={{ background: "#ffffff", border: "1px solid #e3e7ef", borderRadius: 14, padding: 16 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h2 style={{ margin: 0, fontSize: 16, color: "#1f2c6f" }}>Schedule Status</h2>
-            <span
-              style={{ color: "#3B4197", fontSize: 12, cursor: "pointer", fontWeight: 600, marginLeft: 8 }}
-              onClick={() => navigateToDashboardUrl("/dashboard?tab=schedule-generator")}
-              tabIndex={0}
-              role="button"
-              aria-label="View Schedule Grid"
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") navigateToDashboardUrl("/dashboard?tab=schedule-generator");
-              }}
-            >
-              View Schedule Grid →
-            </span>
-          </div>
-          <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
-            {analytics.scheduleStatusRows.map((item) => (
-              <StatusRow key={item.label} label={item.label} value={item.value} />
-            ))}
-          </div>
-        </div>
-
-        {/* Unresolved Conflicts Card */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 14 }}>
         <UnresolvedConflictsCard conflicts={analytics.conflicts || []} />
       </div>
     </>
@@ -651,9 +723,15 @@ function MetricCard({
 
       {breakdown ? (
         <div style={{ marginTop: 10, display: "grid", gap: 6 }}>
-          <MiniBarRow label="JHS" value={breakdown.jhs} total={barTotal} color="#3B4197" />
-          <MiniBarRow label="SHS" value={breakdown.shs} total={barTotal} color="#6f7dd4" />
-          <MiniBarRow label="Both" value={breakdown.both} total={barTotal} color="#8fa0f1" />
+          {offeredLevels !== "shs_only" && (
+            <MiniBarRow label="JHS" value={breakdown.jhs} total={barTotal} color="#3B4197" />
+          )}
+          {offeredLevels !== "jhs_only" && (
+            <MiniBarRow label="SHS" value={breakdown.shs} total={barTotal} color="#6f7dd4" />
+          )}
+          {offeredLevels === "both" && (
+            <MiniBarRow label="Both" value={breakdown.both} total={barTotal} color="#8fa0f1" />
+          )}
         </div>
       ) : null}
 
@@ -745,16 +823,7 @@ function MiniBarRow({ label, value, total, color, labelWidth = 34 }) {
   );
 }
 
-// Quick Actions components removed
-
-function StatusRow({ label, value }) {
-  return (
-    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-      <span style={{ color: "#60709a", fontSize: 13 }}>{label}</span>
-      <span style={{ color: "#22306b", fontSize: 13, fontWeight: 700 }}>{value}</span>
-    </div>
-  );
-}
+// Quick Actions and redundant Schedule Status card removed
 
 function UnresolvedConflictsCard({ conflicts = [] }) {
   const [currentPage, setCurrentPage] = useState(1);

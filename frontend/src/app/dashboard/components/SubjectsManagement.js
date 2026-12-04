@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
+import {
+  readStoredBellInfo,
+  getDepEdSubjectRule as getSharedDepEdSubjectRule,
+  auditSubjectAgainstBell,
+  auditSubjectsCatalogAgainstBell,
+  syncSubjectsArrayToBell,
+  computeBlendedWeeklyMinutes,
+} from "../bellScheduleMath";
 
 const JHS_GRADES = [7, 8, 9, 10];
 const SHS_GRADES = [11, 12];
@@ -13,6 +21,100 @@ const JHS_PROGRAM_SCOPES = [
   { value: "SPA", label: "SPA Only (Special Program in Arts)" },
   { value: "SPJ", label: "SPJ Only (Special Program in Journalism)" },
 ];
+
+const JHS_MULTI_SCOPES = [
+  { value: "Regular", label: "Regular" },
+  { value: "SP-STEM", label: "SP-STEM" },
+  { value: "SPA", label: "SPA" },
+  { value: "SPJ", label: "SPJ" },
+  { value: "Intervention", label: "Intervention (ARAL)" },
+];
+
+function parseScopeList(rawScope) {
+  const text = String(rawScope || "").trim();
+  if (!text || text.toLowerCase() === "universal") return ["Universal"];
+  const parts = text
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => (p.toUpperCase() === "STE" ? "SP-STEM" : p));
+  if (parts.length === 0 || parts.some((p) => p.toLowerCase() === "universal")) {
+    return ["Universal"];
+  }
+  return Array.from(new Set(parts));
+}
+
+function serializeScopeList(list) {
+  if (!Array.isArray(list) || list.length === 0) return "";
+  if (list.includes("Universal")) return "Universal";
+  return list.join(", ");
+}
+
+const CONFIG_STORAGE_KEY = "turotugma_schedule_configurations";
+
+function getBellInfoForLevel(schoolLevel = "jhs") {
+  return readStoredBellInfo(schoolLevel);
+}
+
+function getDepEdSubjectRule(sub, bellInfoOrDuration = 60) {
+  return getSharedDepEdSubjectRule(sub, bellInfoOrDuration);
+}
+
+function getSubjectTargetWeeklyMinutes(sub, bellInfoOrDuration = 60) {
+  return getDepEdSubjectRule(sub, bellInfoOrDuration).targetWeeklyMinutes;
+}
+
+function findSubjectDependencies(targetSubjects = [], facultyMembers = []) {
+  if (!Array.isArray(targetSubjects) || targetSubjects.length === 0) {
+    return { facultyNames: [], scheduleCount: 0 };
+  }
+  const targetIds = new Set(targetSubjects.map((s) => s.id).filter(Boolean));
+  const targetCodes = new Set(targetSubjects.map((s) => String(s.subjectCode || "").trim().toUpperCase()).filter(Boolean));
+  const targetNames = new Set(targetSubjects.map((s) => String(s.subjectName || "").trim().toLowerCase()).filter(Boolean));
+
+  const facultyNames = [];
+  (Array.isArray(facultyMembers) ? facultyMembers : []).forEach((fac) => {
+    if (!fac) return;
+    const assigned = Array.isArray(fac.assignedSubjects) ? fac.assignedSubjects : [];
+    const matched = assigned.some((item) => {
+      const code = String(item?.code || item?.subjectCode || "").trim().toUpperCase();
+      const name = String(item?.name || item?.subjectName || "").trim().toLowerCase();
+      return (code && targetCodes.has(code)) || (name && targetNames.has(name));
+    });
+    if (matched && fac.name) {
+      facultyNames.push(fac.name);
+    }
+  });
+
+  let scheduleCount = 0;
+  if (typeof window !== "undefined") {
+    const inspectAssignments = (assignments) => {
+      if (!assignments || typeof assignments !== "object") return;
+      Object.values(assignments).forEach((asgn) => {
+        if (!asgn) return;
+        const code = String(asgn.subjectCode || "").trim().toUpperCase();
+        if ((asgn.subjectId && targetIds.has(asgn.subjectId)) || (code && targetCodes.has(code))) {
+          scheduleCount++;
+        }
+      });
+    };
+    try {
+      const pubRaw = window.localStorage.getItem("turotugma_published_schedules");
+      const pubObj = pubRaw ? JSON.parse(pubRaw) : null;
+      if (pubObj && typeof pubObj === "object") {
+        Object.values(pubObj).forEach((sched) => inspectAssignments(sched?.assignments));
+      }
+      const draftRaw = window.localStorage.getItem("turotugma_schedule_drafts");
+      const draftArr = draftRaw ? JSON.parse(draftRaw) : null;
+      if (Array.isArray(draftArr)) {
+        draftArr.forEach((d) => inspectAssignments(d?.schedule?.assignments || d?.assignments));
+      }
+    } catch {
+      // ignore parse failures
+    }
+  }
+  return { facultyNames: Array.from(new Set(facultyNames)), scheduleCount };
+}
 
 const SHS_CLUSTERS = [
   "Arts, Social Sciences & Humanities",
@@ -118,16 +220,29 @@ const EMPTY_FORM = {
   isDoublePeriod: false,
 };
 
+function createDefaultFormState(offeredLevels = "both", bellDuration = 60) {
+  const schoolLevel = offeredLevels === "shs_only" ? "shs" : "jhs";
+  return {
+    ...EMPTY_FORM,
+    schoolLevel,
+    gradeLevel: schoolLevel === "shs" ? "11" : JHS_GRADE_BAND,
+    dailyMinutes: String(bellDuration || 60),
+  };
+}
+
 export default function SubjectsManagement() {
   const [offeredLevels, setOfferedLevels] = useState(() => getOfferedLevels());
+  const [jhsBell, setJhsBell] = useState(() => getBellInfoForLevel("jhs"));
+  const [shsBell, setShsBell] = useState(() => getBellInfoForLevel("shs"));
   const [subjects, setSubjects] = useState(() => getInitialSubjects());
   const [facultyMembers, setFacultyMembers] = useState(() => getInitialFaculty());
-  const [formState, setFormState] = useState(() => ({
-    ...EMPTY_FORM,
-    schoolLevel: getOfferedLevels() === "shs_only" ? "shs" : "jhs",
-    gradeLevel: getOfferedLevels() === "shs_only" ? "11" : JHS_GRADE_BAND,
-  }));
+  const [formState, setFormState] = useState(() => {
+    const levels = getOfferedLevels();
+    const initialBell = getBellInfoForLevel(levels === "shs_only" ? "shs" : "jhs");
+    return createDefaultFormState(levels, initialBell.duration);
+  });
   const [editingId, setEditingId] = useState(null);
+  const [activeDrawer, setActiveDrawer] = useState(null); // null | "form" | "import"
 
   useEffect(() => {
     const syncOfferedLevels = () => {
@@ -143,11 +258,27 @@ export default function SubjectsManagement() {
         return prev;
       });
     };
-    window.addEventListener("storage", syncOfferedLevels);
+    const syncBellConfigs = () => {
+      setJhsBell(getBellInfoForLevel("jhs"));
+      setShsBell(getBellInfoForLevel("shs"));
+    };
+    const handleStorage = (e) => {
+      if (!e.key || e.key === "turotugma_school_profile") syncOfferedLevels();
+      if (!e.key || e.key === CONFIG_STORAGE_KEY) syncBellConfigs();
+      if (!e.key || e.key === SUBJECTS_STORAGE_KEY) setSubjects(getInitialSubjects());
+    };
+    const handleSubjectsEvent = () => setSubjects(getInitialSubjects());
+    window.addEventListener("storage", handleStorage);
     window.addEventListener("turotugma:profile-updated", syncOfferedLevels);
+    window.addEventListener("turotugma:config-updated", syncBellConfigs);
+    window.addEventListener("turotugma_schedule_configurations_updated", syncBellConfigs);
+    window.addEventListener("turotugma_subjects_updated", handleSubjectsEvent);
     return () => {
-      window.removeEventListener("storage", syncOfferedLevels);
+      window.removeEventListener("storage", handleStorage);
       window.removeEventListener("turotugma:profile-updated", syncOfferedLevels);
+      window.removeEventListener("turotugma:config-updated", syncBellConfigs);
+      window.removeEventListener("turotugma_schedule_configurations_updated", syncBellConfigs);
+      window.removeEventListener("turotugma_subjects_updated", handleSubjectsEvent);
     };
   }, []);
 
@@ -216,11 +347,17 @@ export default function SubjectsManagement() {
   const [isParsingImport, setIsParsingImport] = useState(false);
   const [confirmModal, setConfirmModal] = useState({ open: false, title: "", message: "", confirmLabel: "Confirm", onConfirm: null, onCancel: null });
   const noticeTimerRef = useRef(null);
+  const clearNoticeTimerRef = useRef(null);
   const formCardRef = useRef(null);
+
+  const activeBellForForm = formState.schoolLevel === "shs" ? shsBell : jhsBell;
 
   const showNotice = (message, type = "success") => {
     if (noticeTimerRef.current) {
       window.clearTimeout(noticeTimerRef.current);
+    }
+    if (clearNoticeTimerRef.current) {
+      window.clearTimeout(clearNoticeTimerRef.current);
     }
 
     setNotice(message);
@@ -229,11 +366,18 @@ export default function SubjectsManagement() {
 
     noticeTimerRef.current = window.setTimeout(() => {
       setNoticeVisible(false);
-      window.setTimeout(() => {
+      clearNoticeTimerRef.current = window.setTimeout(() => {
         setNotice("");
       }, 280);
     }, 2600);
   };
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+      if (clearNoticeTimerRef.current) window.clearTimeout(clearNoticeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!notice) {
@@ -250,11 +394,23 @@ export default function SubjectsManagement() {
   }, [notice]);
 
   const persistSubjects = (nextSubjects) => {
-    setSubjects(nextSubjects);
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(SUBJECTS_STORAGE_KEY, JSON.stringify(nextSubjects));
-      window.dispatchEvent(new CustomEvent("turotugma_subjects_updated", { detail: nextSubjects }));
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(SUBJECTS_STORAGE_KEY, JSON.stringify(nextSubjects));
+        window.dispatchEvent(new CustomEvent("turotugma_subjects_updated", { detail: nextSubjects }));
+      }
+      setSubjects(nextSubjects);
+      return true;
+    } catch (err) {
+      showNotice("Failed to save subjects to browser storage: " + (err?.message || "storage error"), "error");
+      return false;
     }
+  };
+
+  const resetFormToDefaults = () => {
+    const targetLvl = offeredLevels === "shs_only" ? "shs" : "jhs";
+    const bell = targetLvl === "shs" ? shsBell : jhsBell;
+    setFormState(createDefaultFormState(offeredLevels, bell.duration));
   };
 
   const handleFormField = (field, value) => {
@@ -268,10 +424,12 @@ export default function SubjectsManagement() {
           next.programScope = "Universal";
           next.strand = "";
           next.semester = "";
+          if (!editingId) next.dailyMinutes = String(jhsBell.duration || 60);
         } else {
           next.gradeLevel = "11";
           next.subjectType = "Core";
           next.programScope = "Universal";
+          if (!editingId) next.dailyMinutes = String(shsBell.duration || 50);
         }
       }
 
@@ -286,18 +444,33 @@ export default function SubjectsManagement() {
   };
 
   const handleSaveSubject = () => {
-    const validationError = validateSubjectForm(formState);
+    const syncedFormState = {
+      ...formState,
+      dailyMinutes: String(
+        (activeBellForForm.regularDuration || 60) * (formState.isDoublePeriod ? 2 : 1)
+      ),
+    };
+    const validationError = validateSubjectForm(syncedFormState, activeBellForForm.duration);
     if (validationError) {
       showNotice(validationError, "error");
       return;
     }
 
-    const normalized = normalizeSubject(formState, editingId);
+    const normalized = normalizeSubject(syncedFormState, editingId);
+    const normalizedContextKey = createContextKey(normalized);
 
     if (editingId) {
       const current = subjects.find((subject) => subject.id === editingId);
       if (!current) {
         showNotice("Selected subject could not be found.", "error");
+        return;
+      }
+
+      const duplicateEdit = subjects.some(
+        (subject) => subject.id !== editingId && createContextKey(subject) === normalizedContextKey
+      );
+      if (duplicateEdit) {
+        showNotice("Another subject with this same code, grade, and program scope already exists.", "error");
         return;
       }
 
@@ -311,14 +484,15 @@ export default function SubjectsManagement() {
         subject.id === editingId ? { ...normalized, createdAt: subject.createdAt, updatedAt: new Date().toISOString() } : subject
       );
 
-      persistSubjects(nextSubjects);
-      setEditingId(null);
-      setFormState(EMPTY_FORM);
-      showNotice("Subject updated successfully.", "success");
+      if (persistSubjects(nextSubjects)) {
+        setEditingId(null);
+        setActiveDrawer(null);
+        resetFormToDefaults();
+        showNotice("Subject updated successfully.", "success");
+      }
       return;
     }
 
-    const normalizedContextKey = createContextKey(normalized);
     const duplicate = subjects.some((subject) => createContextKey(subject) === normalizedContextKey);
 
     if (duplicate) {
@@ -327,13 +501,16 @@ export default function SubjectsManagement() {
     }
 
     const nextSubjects = [...subjects, normalized];
-    persistSubjects(nextSubjects);
-    setFormState(EMPTY_FORM);
-    showNotice("Subject added successfully.", "success");
+    if (persistSubjects(nextSubjects)) {
+      resetFormToDefaults();
+      setActiveDrawer(null);
+      showNotice("Subject added successfully.", "success");
+    }
   };
 
   const handleEditSubject = (subject) => {
     setEditingId(subject.id);
+    setActiveDrawer("form");
     const reqTeachers = subject.requiredTeachers != null ? Number(subject.requiredTeachers) : (subject.subjectCode === "SPASPEC" ? 3 : 1);
     const rawStreams = Array.isArray(subject.breakoutStreams)
       ? subject.breakoutStreams
@@ -373,11 +550,20 @@ export default function SubjectsManagement() {
   const handleDeleteSubject = (subjectId) => {
     const targetSubject = subjects.find((s) => s.id === subjectId);
     const subjectName = targetSubject?.subjectName || "this subject";
+    const deps = targetSubject ? findSubjectDependencies([targetSubject], facultyMembers) : { facultyNames: [], scheduleCount: 0 };
+    const warnings = [];
+    if (deps.facultyNames.length > 0) {
+      warnings.push(`Assigned to faculty: ${deps.facultyNames.slice(0, 4).join(", ")}${deps.facultyNames.length > 4 ? ` (+${deps.facultyNames.length - 4} more)` : ""}`);
+    }
+    if (deps.scheduleCount > 0) {
+      warnings.push(`Used in ${deps.scheduleCount} saved/published timetable cell(s)`);
+    }
 
     setConfirmModal({
       open: true,
       title: "Delete Subject",
       message: `Are you sure you want to delete "${subjectName}"?`,
+      warningText: warnings.length > 0 ? warnings.join(" • ") : "",
       confirmLabel: "Delete",
       onConfirm: () => {
         const nextSubjects = subjects.filter((subject) => subject.id !== subjectId);
@@ -385,7 +571,8 @@ export default function SubjectsManagement() {
 
         if (editingId === subjectId) {
           setEditingId(null);
-          setFormState(EMPTY_FORM);
+          setActiveDrawer(null);
+          resetFormToDefaults();
         }
 
         showNotice("Subject removed.", "success");
@@ -397,7 +584,8 @@ export default function SubjectsManagement() {
 
   const handleCancelEdit = () => {
     setEditingId(null);
-    setFormState(EMPTY_FORM);
+    setActiveDrawer(null);
+    resetFormToDefaults();
     showNotice("Edit cancelled.", "success");
   };
 
@@ -435,16 +623,33 @@ export default function SubjectsManagement() {
       const nextPreviewRows = [];
       const nextErrors = [];
 
+      const defaultImportLevel = offeredLevels === "shs_only" ? "shs" : "jhs";
       rows.forEach((row, index) => {
         const lineNumber = index + 2;
-        const mapped = mapImportedRowToForm(row);
+        const mapped = mapImportedRowToForm(row, defaultImportLevel, {
+          jhs: jhsBell.duration || 60,
+          shs: shsBell.duration || 50,
+        });
 
         if (!mapped) {
           nextErrors.push(`Row ${lineNumber}: Could not map row fields to expected columns.`);
           return;
         }
 
-        const validationError = validateSubjectForm(mapped);
+        if (offeredLevels === "jhs_only" && mapped.schoolLevel !== "jhs") {
+          nextErrors.push(`Row ${lineNumber}: School is configured as JHS Only; Senior High subject "${mapped.subjectCode}" skipped.`);
+          return;
+        }
+        if (offeredLevels === "shs_only" && mapped.schoolLevel !== "shs") {
+          nextErrors.push(`Row ${lineNumber}: School is configured as SHS Only; Junior High subject "${mapped.subjectCode}" skipped.`);
+          return;
+        }
+
+        const rowBellInfo = mapped.schoolLevel === "shs" ? shsBell : jhsBell;
+        mapped.dailyMinutes = String(
+          (rowBellInfo.regularDuration || 60) * (mapped.isDoublePeriod ? 2 : 1)
+        );
+        const validationError = validateSubjectForm(mapped, rowBellInfo.duration);
         if (validationError) {
           nextErrors.push(`Row ${lineNumber}: ${validationError}`);
           return;
@@ -457,18 +662,30 @@ export default function SubjectsManagement() {
         }
 
         importKeys.add(key);
+        const blendedImport = computeBlendedWeeklyMinutes(mapped.classesPerWeek, rowBellInfo, {
+          isDoublePeriod: Boolean(mapped.isDoublePeriod),
+          preferredDay: mapped.preferredDay || "any",
+        });
         nextPreviewRows.push({
           subjectName: mapped.subjectName.trim(),
           subjectCode: mapped.subjectCode.trim().toUpperCase(),
           schoolLevel: mapped.schoolLevel,
           gradeLevel: mapped.schoolLevel === "shs" ? Number.parseInt(mapped.gradeLevel, 10) : (mapped.gradeLevel || JHS_GRADE_BAND),
           subjectType: mapped.subjectType,
-          dailyMinutes: mapped.dailyMinutes,
+          dailyMinutes: Number(mapped.dailyMinutes),
           classesPerWeek: mapped.classesPerWeek,
-          hoursPerWeek: mapped.hoursPerWeek,
+          hoursPerWeek: Math.round(((blendedImport.minWeeklyMins || 0) / 60) * 100) / 100 || mapped.hoursPerWeek,
+          targetWeeklyMinutes: getSubjectTargetWeeklyMinutes(mapped, rowBellInfo),
           programScope: mapped.programScope || "Universal",
           semester: mapped.semester,
           strand: mapped.strand,
+          totalHours: mapped.totalHours || null,
+          teachingMode: mapped.teachingMode || "single",
+          requiredTeachers: mapped.requiredTeachers || 1,
+          breakoutStreams: Array.isArray(mapped.breakoutStreams) ? mapped.breakoutStreams : [],
+          preferredDay: mapped.preferredDay || "any",
+          preferredPeriodSlot: mapped.preferredPeriodSlot || "any",
+          isDoublePeriod: Boolean(mapped.isDoublePeriod),
         });
       });
 
@@ -497,108 +714,162 @@ export default function SubjectsManagement() {
     }));
 
     const nextSubjects = [...subjects, ...preparedSubjects];
-    persistSubjects(nextSubjects);
-
-    setImportPreviewRows([]);
-    setImportErrors([]);
-    setImportFileName("");
-    showNotice(`Successfully imported ${preparedSubjects.length} subject(s).`, "success");
+    if (persistSubjects(nextSubjects)) {
+      setImportPreviewRows([]);
+      setImportErrors([]);
+      setImportFileName("");
+      setActiveDrawer(null);
+      showNotice(`Successfully imported ${preparedSubjects.length} subject(s).`, "success");
+    }
   };
 
-  const handleLoadDepEdSubjects = async () => {
-    try {
-      let text = "";
-      try {
-        const res = await fetch("/deped_matatag_subjects.csv");
-        if (res.ok) {
-          text = await res.text();
-        }
-      } catch {
-        // Fallback to embedded dataset below if fetch fails
-      }
+  const escapeCsvCell = (value) => {
+    const str = String(value ?? "");
+    if (str.includes(",") || str.includes("\"") || str.includes("\n") || str.includes("\r")) {
+      return `"${str.replace(/"/g, "\"\"")}"`;
+    }
+    return str;
+  };
 
-      if (!text || !text.includes("Subject Name")) {
-        text = `Subject Name,Subject Code,School Level,Subject Type,Daily Minutes,Classes per Week,Grade Level,Semester,Program Scope,Strand,Total Hours
-English,ENG,JHS,Core,60,4,Grades 7–10,,Universal,,240
-Mathematics,MATH,JHS,Core,60,4,Grades 7–10,,Universal,,240
-Science,SCI,JHS,Core,60,4,Grades 7–10,,Universal,,240
-Filipino,FIL,JHS,Core,60,4,Grades 7–10,,Universal,,240
-Araling Panlipunan,AP,JHS,Core,60,4,Grades 7–10,,Universal,,240
-Values Education,VE,JHS,Core,60,4,Grades 7–10,,Universal,,240
-MAPEH,MAPEH,JHS,Core,60,4,Grades 7–10,,Universal,,240
-HGP,HGP,JHS,Enrichment,60,1,Grades 7–10,,Universal,,60
-Aral Program,ARAL,JHS,Enrichment,60,1,Grades 7–10,,Regular,,60
-Technology and Livelihood Education (TLE),TLE,JHS,Specialized,60,4,Grades 7–10,,"Regular, SPA",,240
-SPA Specialization,SPASPEC,JHS,Specialized,60,4,Grades 7–10,,SPA,,240
-ICT (SPJ),ICT-SPJ,JHS,Specialized,60,4,Grades 7–10,,SPJ,,240
-ICT (SP-STEM),ICT-STEM,JHS,Specialized,60,3,Grades 7–10,,SP-STEM,,180
-Developmental Reading,DEVREAD,JHS,Specialized,60,1,7,,SP-STEM,,60
-Elementary Algebra,ELEMALG,JHS,Specialized,60,3,7,,SP-STEM,,180
-Environmental Science,ENVSCI,JHS,Specialized,60,3,7,,SP-STEM,,180
-Effective Communication and Mabisang Komunikasyon,COMM11,SHS,Core,50,4,11,All 3 Terms,,Universal,160
-General Mathematics,GENMATH11,SHS,Core,50,4,11,All 3 Terms,,Universal,160
-General Science,GENSCI11,SHS,Core,50,4,11,All 3 Terms,,Universal,160
-Life and Career Skills,LCS11,SHS,Core,50,4,11,All 3 Terms,,Universal,160
-Pag-aaral ng Kasaysayan at Lipunang Pilipino,PKLP11,SHS,Core,50,4,11,All 3 Terms,,Universal,160
-Biology 1,BIO1,SHS,Specialized,50,4,11,Term 1,,STEM,80
-Basic Accounting,ACC1,SHS,Specialized,50,4,11,Term 1,,Business & Entrepreneurship,80
-Creative Writing and Composition,CWRITE1,SHS,Specialized,50,4,11,Term 1,,Arts, Social Sciences & Humanities,80
-Pre-Calculus,PRECALC,SHS,Specialized,50,4,11,Term 2,,STEM,80
-Business Finance,BUSFIN,SHS,Specialized,50,4,11,Term 2,,Business & Entrepreneurship,80
-Philippine Social Issues,SOCISS,SHS,Specialized,50,4,11,Term 2,,Arts, Social Sciences & Humanities,80
-Environmental Science Elective,ENVSCI-SHS,SHS,Specialized,50,4,11,Term 3,,STEM,80
-Principles of Marketing,MKTG,SHS,Specialized,50,4,11,Term 3,,Business & Entrepreneurship,80
-Community Engagement,COMMENG,SHS,Specialized,50,4,11,Term 3,,Arts, Social Sciences & Humanities,80
-Computer Systems and Programming,CSP11,SHS,Specialized,60,4,11,All 3 Terms,,TechPro: ICT Support & Programming,320
-Food and Beverage Operations,FBO11,SHS,Specialized,60,4,11,All 3 Terms,,TechPro: Hospitality & Tourism,320
-"Understanding Culture, Society, and Politics",UCSP,SHS,Core,50,4,12,First Semester,,,80
-Media and Information Literacy,MIL,SHS,Core,50,4,12,First Semester,,,80
-Practical Research 2,PRACRES2,SHS,Applied,50,4,12,First Semester,,,80
-Entrepreneurship,ENTREP,SHS,Applied,50,4,12,Last Semester,,,80
-Inquiries Investigations and Immersion,3I,SHS,Applied,50,4,12,Last Semester,,,80
-General Physics 1,GENPHYS1,SHS,Specialized,50,4,12,First Semester,,STEM,80
-General Physics 2,GENPHYS2,SHS,Specialized,50,4,12,Last Semester,,STEM,80
-General Chemistry 1,GENCHEM1,SHS,Specialized,50,4,12,First Semester,,STEM,80
-General Chemistry 2,GENCHEM2,SHS,Specialized,50,4,12,Last Semester,,STEM,80
-Disciplines and Ideas in Applied Social Sciences,DIASS,SHS,Specialized,50,4,12,First Semester,,HUMSS,80
-Philippine Politics and Governance,PPG,SHS,Specialized,50,4,12,Last Semester,,HUMSS,80
-Fundamentals of ABM 1,FABM1,SHS,Specialized,50,4,12,First Semester,,ABM,80
-Fundamentals of ABM 2,FABM2,SHS,Specialized,50,4,12,Last Semester,,ABM,80
-Computer Systems Servicing 1,CSS1,SHS,Specialized,50,4,12,First Semester,,TVL,160
-Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160`;
-      }
+  const handleDownloadCsvTemplate = () => {
+    const activeJhsDur = jhsBell.duration || 60;
+    const activeShsDur = shsBell.duration || 50;
+    const jhsHeaders = "Subject Name,Subject Code,School Level,Subject Type,Daily Minutes,Classes per Week,Grade Level,Program Scope,Preferred Day,Preferred Slot,Double Period,Teaching Mode,Breakout Streams\n";
+    const fullHeaders = "Subject Name,Subject Code,School Level,Subject Type,Daily Minutes,Classes per Week,Grade Level,Program Scope,Term / Semester,Strand / Cluster,Preferred Day,Preferred Slot,Double Period,Teaching Mode,Breakout Streams\n";
+    const jhsRow = `Journalism Elective,JOURN,JHS,Specialized,${activeJhsDur},4,Grades 7-10,SPJ,any,any,false,single,\n`;
+    const fullJhsRow = `Journalism Elective,JOURN,JHS,Specialized,${activeJhsDur},4,Grades 7-10,SPJ,,,any,any,false,single,\n`;
+    const fullShsRow = `Sample Academic Elective,SAMPLE11,SHS,Applied,${activeShsDur},4,11,Universal,All 3 Terms,STEM,any,any,false,single,\n`;
 
-      const workbook = XLSX.read(text, { type: "string" });
-      const sheetName = workbook.SheetNames[0];
-      const rawRows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { defval: "" });
-      const preparedMap = new Map();
-      rawRows.forEach((row) => {
-        const item = mapImportedRowToForm(row);
-        if (item) {
-          const key = createContextKey(item);
-          if (!preparedMap.has(key)) {
-            preparedMap.set(key, item);
-          }
-        }
-      });
-      const preparedSubjects = Array.from(preparedMap.values());
-      persistSubjects(preparedSubjects);
-      showNotice(`Successfully loaded ${preparedSubjects.length} DepEd Subjects Catalog!`, "success");
-    } catch (err) {
-      console.error("Subject load error:", err);
-      showNotice("Failed to load DepEd subject dataset.", "error");
+    const csvBody = offeredLevels === "jhs_only"
+      ? jhsHeaders + jhsRow
+      : fullHeaders + (offeredLevels === "shs_only" ? fullShsRow : fullJhsRow + fullShsRow);
+
+    const blob = new Blob(["\uFEFF" + csvBody], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", offeredLevels === "jhs_only" ? "dnhs_jhs_subjects_template.csv" : "dnhs_subjects_template.csv");
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showNotice("CSV import template downloaded.", "info");
+  };
+
+  const handleExportSubjectsCsv = () => {
+    const exportList = subjects.filter((sub) => {
+      if (offeredLevels === "jhs_only") return sub.schoolLevel === "jhs";
+      if (offeredLevels === "shs_only") return sub.schoolLevel === "shs";
+      return true;
+    });
+
+    if (exportList.length === 0) {
+      showNotice("No subjects available to export.", "info");
+      return;
+    }
+
+    const headers = offeredLevels === "jhs_only"
+      ? ["Subject Name", "Subject Code", "School Level", "Subject Type", "Daily Minutes", "Classes per Week", "Grade Level", "Program Scope", "Preferred Day", "Preferred Slot", "Double Period", "Teaching Mode", "Breakout Streams"]
+      : ["Subject Name", "Subject Code", "School Level", "Subject Type", "Daily Minutes", "Classes per Week", "Grade Level", "Program Scope", "Term / Semester", "Strand / Cluster", "Preferred Day", "Preferred Slot", "Double Period", "Teaching Mode", "Breakout Streams"];
+
+    const csvRows = [headers.map(escapeCsvCell).join(",")];
+    exportList.forEach((sub) => {
+      const gradeLabel = sub.schoolLevel === "jhs" && String(sub.gradeLevel || "").includes("7-10")
+        ? "Grades 7-10"
+        : String(sub.gradeLevel || "");
+      const streamList = Array.isArray(sub.breakoutStreams)
+        ? sub.breakoutStreams.map((s) => (typeof s === "object" && s ? s.name : String(s || ""))).filter(Boolean).join("; ")
+        : "";
+      const rowCells = offeredLevels === "jhs_only"
+        ? [
+            sub.subjectName,
+            sub.subjectCode,
+            "JHS",
+            sub.subjectType,
+            sub.dailyMinutes,
+            sub.classesPerWeek,
+            gradeLabel,
+            sub.programScope || "Universal",
+            sub.preferredDay || "any",
+            sub.preferredPeriodSlot || "any",
+            Boolean(sub.isDoublePeriod),
+            sub.teachingMode || "single",
+            streamList,
+          ]
+        : [
+            sub.subjectName,
+            sub.subjectCode,
+            String(sub.schoolLevel || "jhs").toUpperCase(),
+            sub.subjectType,
+            sub.dailyMinutes,
+            sub.classesPerWeek,
+            gradeLabel,
+            sub.programScope || "Universal",
+            sub.semester || "",
+            sub.strand || "",
+            sub.preferredDay || "any",
+            sub.preferredPeriodSlot || "any",
+            Boolean(sub.isDoublePeriod),
+            sub.teachingMode || "single",
+            streamList,
+          ];
+      csvRows.push(rowCells.map(escapeCsvCell).join(","));
+    });
+
+    const blob = new Blob(["\uFEFF" + csvRows.join("\n") + "\n"], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", offeredLevels === "jhs_only" ? "dnhs_jhs_subjects_export.csv" : "dnhs_subjects_export.csv");
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showNotice(`Exported ${exportList.length} subject(s) to CSV.`, "success");
+  };
+
+  const handleSyncLevelToBell = (targetLevel = "jhs", mode = "both") => {
+    const bellInfo = targetLevel === "shs" ? shsBell : jhsBell;
+    const { updatedSubjects, updatedCount, bumpedCount, optimizedCount } = syncSubjectsArrayToBell(
+      subjects,
+      bellInfo,
+      targetLevel,
+      mode
+    );
+    if (persistSubjects(updatedSubjects)) {
+      const details = [];
+      if (bumpedCount > 0) details.push(`bumped ${bumpedCount} shortfall(s)`);
+      if (optimizedCount > 0) details.push(`optimized ${optimizedCount} over-allocated`);
+      const suffix = details.length > 0 ? ` (${details.join(", ")})` : "";
+      showNotice(
+        `Synced ${updatedCount} ${targetLevel.toUpperCase()} subject(s) to ${bellInfo.bellSummaryLabel}${suffix}.`,
+        "success"
+      );
     }
   };
 
   const handleClearAllSubjects = () => {
+    const deps = findSubjectDependencies(subjects, facultyMembers);
+    const warnings = [];
+    if (deps.facultyNames.length > 0) {
+      warnings.push(`${deps.facultyNames.length} faculty member(s) have assigned subjects in this catalog`);
+    }
+    if (deps.scheduleCount > 0) {
+      warnings.push(`${deps.scheduleCount} saved/published timetable cell(s) reference these subjects`);
+    }
     setConfirmModal({
       open: true,
       title: "Clear All Subjects",
-      message: "Are you sure you want to clear ALL subjects? This action cannot be undone.",
+      message: `Are you sure you want to permanently clear all ${subjects.length} subject(s)? This action cannot be undone.`,
+      warningText: warnings.length > 0 ? warnings.join(" • ") : "",
       confirmLabel: "Clear All",
       onConfirm: () => {
-        persistSubjects([]);
-        showNotice("All subjects cleared.", "success");
+        if (persistSubjects([])) {
+          setEditingId(null);
+          setActiveDrawer(null);
+          resetFormToDefaults();
+          showNotice("All subjects cleared.", "success");
+        }
         setConfirmModal({ open: false });
       },
       onCancel: () => setConfirmModal({ open: false }),
@@ -608,31 +879,97 @@ Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160
   const jhsSubjects = subjects.filter((subject) => subject.schoolLevel === "jhs");
   const shsSubjects = subjects.filter((subject) => subject.schoolLevel === "shs");
 
+  const jhsBellAudit = useMemo(
+    () => auditSubjectsCatalogAgainstBell(subjects, jhsBell, "jhs"),
+    [subjects, jhsBell]
+  );
+  const shsBellAudit = useMemo(
+    () => auditSubjectsCatalogAgainstBell(subjects, shsBell, "shs"),
+    [subjects, shsBell]
+  );
+
+  const activeFormPreview = useMemo(() => {
+    const mult = formState.isDoublePeriod ? 2 : 1;
+    const regMins = (activeBellForForm.regularDuration || 60) * mult;
+    const shortMins = (activeBellForForm.shortenedDuration || 45) * mult;
+    const classes = Math.max(1, Number(formState.classesPerWeek) || 1);
+    const blended = computeBlendedWeeklyMinutes(classes, activeBellForForm, {
+      isDoublePeriod: Boolean(formState.isDoublePeriod),
+      preferredDay: formState.preferredDay || "any",
+    });
+    const rule = getDepEdSubjectRule(formState, activeBellForForm);
+    return {
+      regMins,
+      shortMins,
+      hasShortened: (activeBellForForm.shortenedDays || []).length > 0,
+      weeklyLabel:
+        blended.minWeeklyMins === blended.maxWeeklyMins
+          ? `${blended.minWeeklyMins}m/wk`
+          : `${blended.minWeeklyMins}–${blended.maxWeeklyMins}m/wk`,
+      targetMins: rule.targetWeeklyMinutes,
+      isShortfall: blended.minWeeklyMins < rule.targetWeeklyMinutes,
+    };
+  }, [formState, activeBellForForm]);
+
   return (
     <>
-      <div style={{ marginBottom: 18, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16 }}>
+      <div style={{ marginBottom: 18, display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
         <div>
           <h1 style={{ margin: 0, color: "#1f2c6f", fontSize: 30 }}>Subjects</h1>
           <p style={{ margin: "8px 0 0", color: "#5b6787", fontSize: 14 }}>
-            Manage JHS core & special program subjects (SP-STEM, SPA, SPJ) and SHS tracks & elective clusters.
+            {offeredLevels === "jhs_only"
+              ? "Manage Diadi NHS Junior High School core & special program subjects (SP-STEM, SPA, SPJ, Regular)."
+              : offeredLevels === "shs_only"
+              ? "Manage Diadi NHS Senior High School core, applied & specialized elective cluster subjects."
+              : "Manage JHS core & special program subjects (SP-STEM, SPA, SPJ) and SHS tracks & elective clusters."}
           </p>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "nowrap" }}>
           <button
             type="button"
-            onClick={handleLoadDepEdSubjects}
+            onClick={() => {
+              if (activeDrawer === "form") {
+                setEditingId(null);
+                resetFormToDefaults();
+                setActiveDrawer(null);
+              } else {
+                setEditingId(null);
+                resetFormToDefaults();
+                setActiveDrawer("form");
+              }
+            }}
             style={{
-              ...secondaryActionStyle(),
-              background: "#eef2ff",
-              color: "#3B4197",
-              border: "1px solid #c7d2fe",
+              ...primaryActionStyle(),
+              boxShadow: activeDrawer === "form" ? "0 0 0 3px rgba(59, 65, 151, 0.2)" : "none",
             }}
           >
-            Load DepEd Subjects Catalog
+            + Add Subject
           </button>
-          <button type="button" onClick={handleClearAllSubjects} style={dangerActionStyle()}>
-            Clear All Subjects
+          <button
+            type="button"
+            onClick={() => setActiveDrawer((prev) => (prev === "import" ? null : "import"))}
+            title="Import subjects from Excel/CSV or export your current catalog"
+            style={{
+              ...secondaryActionStyle(),
+              background: activeDrawer === "import" ? "#eef2ff" : "#ffffff",
+              color: "#3B4197",
+              borderColor: activeDrawer === "import" ? "#6366f1" : "#cfd7ef",
+            }}
+          >
+            Import / Export
+          </button>
+          <button
+            type="button"
+            onClick={handleClearAllSubjects}
+            disabled={subjects.length === 0}
+            style={{
+              ...dangerActionStyle(),
+              opacity: subjects.length === 0 ? 0.5 : 1,
+              cursor: subjects.length === 0 ? "not-allowed" : "pointer",
+            }}
+          >
+            Clear All
           </button>
 
           {notice ? (
@@ -668,6 +1005,7 @@ Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160
         </div>
       </div>
 
+      {activeDrawer === "form" ? (
       <div
         ref={formCardRef}
         style={{
@@ -678,7 +1016,7 @@ Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160
           marginBottom: 16,
         }}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 12, flexWrap: "wrap" }}>
           <div>
             <h2 style={{ margin: 0, color: "#1f2c6f", fontSize: 18, fontWeight: 700 }}>
               {editingId ? "Edit Subject" : "Add Subject"}
@@ -687,18 +1025,42 @@ Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160
               Configure subject details, weekly workload, and faculty allocation.
             </p>
           </div>
-          {editingId ? (
-            <button type="button" onClick={handleCancelEdit} style={secondaryActionStyle()}>
-              Cancel Edit
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span
+              style={{
+                fontSize: 11.5,
+                fontWeight: 700,
+                color: "#3B4197",
+                background: "#eef2ff",
+                border: "1px solid #c7d2fe",
+                borderRadius: 999,
+                padding: "4px 10px",
+              }}
+            >
+              {formState.schoolLevel === "shs" ? "Senior High School (SHS)" : "Junior High School (JHS)"} • Active Bell: {activeBellForForm.duration} min
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingId(null);
+                resetFormToDefaults();
+                setActiveDrawer(null);
+              }}
+              style={smallActionStyle()}
+            >
+              Close
             </button>
-          ) : null}
+          </div>
         </div>
 
-        {/* Line 1: Subject Name, Code, School Level, Grade Level, Subject Type in ONE LINE */}
+        {/* Line 1: Subject Name, Code, (School Level if Both), Grade Level, Subject Type */}
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "minmax(180px, 2fr) minmax(100px, 1fr) minmax(130px, 1.2fr) minmax(120px, 1.1fr) minmax(120px, 1.1fr)",
+            gridTemplateColumns:
+              offeredLevels === "both"
+                ? "minmax(180px, 2fr) minmax(100px, 1fr) minmax(130px, 1.2fr) minmax(120px, 1.1fr) minmax(120px, 1.1fr)"
+                : "minmax(200px, 2.2fr) minmax(110px, 1fr) minmax(140px, 1.2fr) minmax(130px, 1.1fr)",
             gap: 10,
             marginBottom: 10,
           }}
@@ -706,7 +1068,7 @@ Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160
           <Field label="Subject Name">
             <input
               type="text"
-              placeholder="e.g., General Mathematics"
+              placeholder={formState.schoolLevel === "jhs" ? "e.g., Mathematics" : "e.g., General Mathematics"}
               value={formState.subjectName}
               onChange={(event) => handleFormField("subjectName", event.target.value)}
               style={inputStyle()}
@@ -716,24 +1078,25 @@ Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160
           <Field label="Subject Code">
             <input
               type="text"
-              placeholder="e.g., GENMATH"
+              placeholder={formState.schoolLevel === "jhs" ? "e.g., MATH" : "e.g., GENMATH"}
               value={formState.subjectCode}
               onChange={(event) => handleFormField("subjectCode", event.target.value)}
               style={inputStyle()}
             />
           </Field>
 
-          <Field label="School Level">
-            <select
-              value={formState.schoolLevel}
-              onChange={(event) => handleFormField("schoolLevel", event.target.value)}
-              style={selectStyle()}
-              disabled={offeredLevels === "jhs_only" || offeredLevels === "shs_only"}
-            >
-              {offeredLevels !== "shs_only" && <option value="jhs">Junior High School</option>}
-              {offeredLevels !== "jhs_only" && <option value="shs">Senior High School</option>}
-            </select>
-          </Field>
+          {offeredLevels === "both" ? (
+            <Field label="School Level">
+              <select
+                value={formState.schoolLevel}
+                onChange={(event) => handleFormField("schoolLevel", event.target.value)}
+                style={selectStyle()}
+              >
+                <option value="jhs">Junior High School</option>
+                <option value="shs">Senior High School</option>
+              </select>
+            </Field>
+          ) : null}
 
           {formState.schoolLevel === "shs" ? (
             <Field label="Grade Level (SHS)">
@@ -768,29 +1131,47 @@ Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160
           </Field>
         </div>
 
-        {/* Line 2: Daily Duration, Classes per Week, Program Target Scope (JHS) / SHS Term & Cluster, Teaching Mode & Number of Teachers IN ONE LINE */}
+        {/* Line 2: Daily Duration, Classes per Week, Program Target Scope (JHS) / SHS Term & Cluster, Teaching Mode */}
         {formState.schoolLevel === "jhs" ? (
           <div
             style={{
               display: "grid",
               gridTemplateColumns:
                 formState.teachingMode === "breakout"
-                  ? "minmax(90px, 0.9fr) minmax(90px, 0.9fr) minmax(150px, 1.6fr) minmax(150px, 1.4fr) minmax(110px, 1fr)"
-                  : "minmax(100px, 1fr) minmax(100px, 1fr) minmax(170px, 1.8fr) minmax(160px, 1.4fr)",
+                  ? "minmax(110px, 0.9fr) minmax(115px, 0.95fr) minmax(240px, 2fr) minmax(150px, 1.3fr) minmax(110px, 0.9fr)"
+                  : "minmax(115px, 0.95fr) minmax(120px, 1fr) minmax(260px, 2.2fr) minmax(160px, 1.3fr)",
               gap: 10,
               marginBottom: formState.teachingMode === "breakout" ? 10 : 14,
+              alignItems: "start",
             }}
           >
-            <Field label="Daily Duration (minutes)">
-              <input
-                type="number"
-                min={15}
-                max={120}
-                step="1"
-                value={formState.dailyMinutes}
-                onChange={(event) => handleFormField("dailyMinutes", event.target.value)}
-                style={inputStyle()}
-              />
+            <Field label="Slot Length" hint="Synced to Bell Config">
+              <div
+                title="Slot duration is governed by School Profile → Scheduling Configurations so subjects never contradict your active Bell Schedule."
+                style={{
+                  width: "100%",
+                  minHeight: 36,
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 9,
+                  padding: "6px 10px",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: "#1f2c6f",
+                  background: "#f8fafc",
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "center",
+                  lineHeight: 1.25,
+                }}
+              >
+                <span>
+                  {activeFormPreview.regMins}m Reg
+                  {activeFormPreview.hasShortened ? ` / ${activeFormPreview.shortMins}m Short` : ""}
+                </span>
+                <span style={{ fontSize: 10.5, fontWeight: 600, color: activeFormPreview.isShortfall ? "#b45309" : "#166534" }}>
+                  Est. {activeFormPreview.weeklyLabel} (Target {activeFormPreview.targetMins}m)
+                </span>
+              </div>
             </Field>
 
             <Field label="Classes per Week">
@@ -805,19 +1186,87 @@ Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160
               />
             </Field>
 
-            <Field label="Program Target Scope (JHS)">
-              <select
-                value={formState.programScope || "Universal"}
-                onChange={(event) => handleFormField("programScope", event.target.value)}
-                style={selectStyle()}
+            <div style={{ display: "grid", gap: 6 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                <span style={{ margin: 0, color: "#475569", fontSize: 12, fontWeight: 600 }}>Program Target Scope (JHS)</span>
+                <span style={{ fontSize: 11, color: "#94a3b8" }}>Multi-select</span>
+              </div>
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 5,
+                  minHeight: 36,
+                  boxSizing: "border-box",
+                  alignItems: "center",
+                  padding: "3px 6px",
+                  border: "1px solid #cfd7ef",
+                  borderRadius: 9,
+                  background: "#ffffff",
+                }}
               >
-                {JHS_PROGRAM_SCOPES.map((scope) => (
-                  <option key={scope.value} value={scope.value}>
-                    {scope.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
+                {(() => {
+                  const selected = parseScopeList(formState.programScope);
+                  const isUniversal = selected.includes("Universal");
+                  const toggleScope = (scopeVal) => {
+                    if (scopeVal === "Universal") {
+                      handleFormField("programScope", "Universal");
+                      return;
+                    }
+                    const withoutUni = selected.filter((s) => s !== "Universal");
+                    const exists = withoutUni.includes(scopeVal);
+                    const next = exists ? withoutUni.filter((s) => s !== scopeVal) : [...withoutUni, scopeVal];
+                    handleFormField("programScope", next.length === 0 ? "Universal" : serializeScopeList(next));
+                  };
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => toggleScope("Universal")}
+                        style={{
+                          border: isUniversal ? "1.5px solid #3B4197" : "1px solid #cbd5e1",
+                          background: isUniversal ? "#eef2ff" : "#f8fafc",
+                          color: isUniversal ? "#3B4197" : "#475569",
+                          fontWeight: isUniversal ? 700 : 600,
+                          borderRadius: 999,
+                          padding: "2px 8px",
+                          lineHeight: "18px",
+                          fontSize: 11,
+                          whiteSpace: "nowrap",
+                          cursor: "pointer",
+                        }}
+                      >
+                        Universal
+                      </button>
+                      {JHS_MULTI_SCOPES.map((sc) => {
+                        const active = !isUniversal && selected.includes(sc.value);
+                        return (
+                          <button
+                            key={sc.value}
+                            type="button"
+                            onClick={() => toggleScope(sc.value)}
+                            style={{
+                              border: active ? "1.5px solid #3B4197" : "1px solid #cbd5e1",
+                              background: active ? "#eef2ff" : "#ffffff",
+                              color: active ? "#3B4197" : "#475569",
+                              fontWeight: active ? 700 : 500,
+                              borderRadius: 999,
+                              padding: "2px 8px",
+                              lineHeight: "18px",
+                              fontSize: 11,
+                              whiteSpace: "nowrap",
+                              cursor: "pointer",
+                            }}
+                          >
+                            {sc.label}
+                          </button>
+                        );
+                      })}
+                    </>
+                  );
+                })()}
+              </div>
+            </div>
 
             <Field label="Teaching Mode">
               <select
@@ -897,16 +1346,33 @@ Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160
               marginBottom: formState.teachingMode === "breakout" ? 10 : 14,
             }}
           >
-            <Field label="Daily Duration (minutes)">
-              <input
-                type="number"
-                min={15}
-                max={120}
-                step="1"
-                value={formState.dailyMinutes}
-                onChange={(event) => handleFormField("dailyMinutes", event.target.value)}
-                style={inputStyle()}
-              />
+            <Field label="Slot Length" hint="Synced to Bell Config">
+              <div
+                title="Slot duration is governed by School Profile → Scheduling Configurations so subjects never contradict your active Bell Schedule."
+                style={{
+                  width: "100%",
+                  minHeight: 36,
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 9,
+                  padding: "6px 10px",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: "#1f2c6f",
+                  background: "#f8fafc",
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "center",
+                  lineHeight: 1.25,
+                }}
+              >
+                <span>
+                  {activeFormPreview.regMins}m Reg
+                  {activeFormPreview.hasShortened ? ` / ${activeFormPreview.shortMins}m Short` : ""}
+                </span>
+                <span style={{ fontSize: 10.5, fontWeight: 600, color: activeFormPreview.isShortfall ? "#b45309" : "#166534" }}>
+                  Est. {activeFormPreview.weeklyLabel} (Target {activeFormPreview.targetMins}m)
+                </span>
+              </div>
             </Field>
 
             <Field label="Classes per Week">
@@ -1174,10 +1640,10 @@ Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "minmax(160px, 1.3fr) minmax(190px, 1.5fr) minmax(190px, 1.5fr) auto",
+            gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
             gap: 10,
             alignItems: "end",
-            marginBottom: 14,
+            marginBottom: 12,
             paddingTop: 10,
             borderTop: "1px dashed #e3e7ef",
           }}
@@ -1204,14 +1670,17 @@ Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160
               style={selectStyle()}
             >
               <option value="any">Any Period (Flexible)</option>
-              <option value="1">1st Period Only (e.g., Flag / HGP)</option>
-              <option value="2">2nd Period Only</option>
-              <option value="3">3rd Period Only</option>
-              <option value="4">4th Period Only</option>
-              <option value="5">5th Period Only</option>
-              <option value="6">6th Period Only</option>
-              <option value="7">7th Period Only</option>
-              <option value="8">8th Period Only</option>
+              {Array.from({ length: Math.min(10, Math.max(8, activeBellForForm.maxPeriodsPerDay || 8)) }, (_, idx) => {
+                const pNum = idx + 1;
+                const mod100 = pNum % 100;
+                const mod10 = pNum % 10;
+                const suffix = mod100 >= 11 && mod100 <= 13 ? "th" : mod10 === 1 ? "st" : mod10 === 2 ? "nd" : mod10 === 3 ? "rd" : "th";
+                return (
+                  <option key={pNum} value={String(pNum)}>
+                    {pNum}{suffix} Period Only{pNum === 1 ? " (e.g., Flag / HGP)" : ""}
+                  </option>
+                );
+              })}
               <option value="morning">Morning Periods Only (Before Lunch)</option>
               <option value="afternoon">Afternoon Periods Only (After Lunch)</option>
               <option value="last">Last Available Period (End of Day)</option>
@@ -1228,6 +1697,62 @@ Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160
               <option value="double">Double Period Block (2 Consecutive Slots)</option>
             </select>
           </Field>
+        </div>
+
+        <div
+          style={{
+            borderTop: "1px solid #eef2f7",
+            paddingTop: 12,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <div style={{ flex: 1, minWidth: 260 }}>
+            {formExceedsBell ? (
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  padding: "6px 10px",
+                  borderRadius: 8,
+                  background: "#fef2f2",
+                  border: "1px solid #fecaca",
+                  color: "#991b1b",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  lineHeight: 1.4,
+                }}
+              >
+                Exceeds active {activeBellForForm.duration}m {formState.isDoublePeriod ? `Double Period (${formSlotCapacity}m)` : "single bell slot"} —{" "}
+                {!formState.isDoublePeriod && formDailyNum <= activeBellForForm.duration * 2
+                  ? `enable Double Period Block (${activeBellForForm.duration * 2}m) or lower duration to ≤ ${formSlotCapacity}m.`
+                  : `lower duration to ≤ ${formSlotCapacity}m.`}
+              </span>
+            ) : formDailyNum > 0 && formDailyNum < activeBellForForm.duration ? (
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  padding: "6px 10px",
+                  borderRadius: 8,
+                  background: "#f0fdf4",
+                  border: "1px solid #bbf7d0",
+                  color: "#166534",
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                }}
+              >
+                {formDailyNum}m/meeting fits inside the {activeBellForForm.duration}m bell • {(Number(formState.classesPerWeek) || 1) * activeBellForForm.duration}m/wk scheduled
+              </span>
+            ) : (
+              <span style={{ fontSize: 12, color: "#64748b", fontWeight: 500 }}>
+                Weekly load: <strong style={{ color: "#1f2c6f" }}>{(Number(formState.classesPerWeek) || 0) * formSlotCapacity} mins/wk</strong> ({Number(formState.classesPerWeek) || 0} × {formSlotCapacity}m{formState.isDoublePeriod ? " double block" : ""})
+              </span>
+            )}
+          </div>
 
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
             {editingId ? (
@@ -1236,108 +1761,283 @@ Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160
               </button>
             ) : null}
 
-            <button type="button" onClick={handleSaveSubject} style={primaryActionStyle()}>
+            <button
+              type="button"
+              onClick={handleSaveSubject}
+              disabled={formExceedsBell}
+              style={{
+                ...primaryActionStyle(),
+                opacity: formExceedsBell ? 0.5 : 1,
+                cursor: formExceedsBell ? "not-allowed" : "pointer",
+              }}
+            >
               {editingId ? "Save Changes" : "Add Subject"}
             </button>
           </div>
         </div>
       </div>
+      ) : null}
 
-      <div style={{ background: "#ffffff", border: "1px solid #e3e7ef", borderRadius: 14, padding: 16, marginBottom: 16 }}>
-        <h2 style={{ margin: 0, color: "#1f2c6f", fontSize: 18 }}>Import Subjects (Excel/CSV)</h2>
-        <p style={{ margin: "6px 0 0", color: "#5d698d", fontSize: 13, lineHeight: 1.5 }}>
-          <strong style={{ color: "#1f2c6f" }}>Required Columns:</strong> Subject Name, Subject Code.
-        </p>
-        <p style={{ margin: "4px 0 0", color: "#64748b", fontSize: 12.5, lineHeight: 1.5 }}>
-          <strong style={{ color: "#475569" }}>Optional Columns:</strong> School Level (defaults to JHS), Subject Type (defaults to Core), Daily Minutes (defaults to 60), Classes per Week (defaults to 4), Grade Level (defaults to 7-10 for JHS), Program Scope (defaults to Universal), Term / Semester, Strand / Cluster.
-        </p>
-
-        <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <input type="file" accept=".xlsx,.xls,.csv" onChange={handleImportFileChange} style={{ ...inputStyle(), paddingTop: 7, height: 38 }} />
-          <button type="button" onClick={handleImportValidRows} style={primaryActionStyle()} disabled={!importPreviewRows.length || isParsingImport}>
-            Import Valid Rows
-          </button>
-          <button
-            type="button"
-            onClick={handleLoadDepEdSubjects}
-            style={{
-              ...secondaryActionStyle(),
-              background: "#eef2ff",
-              color: "#3B4197",
-              border: "1px solid #c7d2fe",
-            }}
-          >
-            Load DepEd Subjects Catalog
-          </button>
-          {isParsingImport ? <span style={{ color: "#5a678d", fontSize: 12 }}>Parsing file...</span> : null}
-        </div>
-
-        {importFileName ? (
-          <p style={{ margin: "10px 0 0", color: "#5a678d", fontSize: 12 }}>
-            File: {importFileName} • Valid rows: {importPreviewRows.length} • Errors: {importErrors.length}
-          </p>
-        ) : null}
-
-        {importErrors.length ? (
-          <div style={{ marginTop: 10, border: "1px solid #f1d1d6", background: "#fff7f8", borderRadius: 10, padding: 10 }}>
-            <p style={{ margin: 0, color: "#a44652", fontSize: 12, fontWeight: 700 }}>Import Errors</p>
-            <ul style={{ margin: "8px 0 0", paddingLeft: 18, color: "#8a4a55", fontSize: 12, display: "grid", gap: 4 }}>
-              {importErrors.slice(0, 8).map((error, index) => (
-                <li key={`${error}-${index}`}>{error}</li>
-              ))}
-            </ul>
-            {importErrors.length > 8 ? <p style={{ margin: "8px 0 0", color: "#8a4a55", fontSize: 12 }}>+{importErrors.length - 8} more error(s)</p> : null}
-          </div>
-        ) : null}
-
-        {importPreviewRows.length ? (
-          <div style={{ marginTop: 10, border: "1px solid #dce3f2", background: "#fbfcff", borderRadius: 10, padding: 10 }}>
-            <p style={{ margin: 0, color: "#334174", fontSize: 12, fontWeight: 700 }}>Preview (first 8 valid rows)</p>
-            <div style={{ marginTop: 8, display: "grid", gap: 6 }}>
-              {importPreviewRows.slice(0, 8).map((row, index) => (
-                <div key={`${row.subjectCode}-${row.schoolLevel}-${index}`} style={{ display: "grid", gridTemplateColumns: "1.4fr 0.8fr 0.8fr 0.8fr 0.8fr 0.9fr", gap: 8, alignItems: "center", border: "1px solid #e5eaf4", background: "#fff", borderRadius: 8, padding: "7px 8px" }}>
-                  <span style={{ color: "#27356f", fontSize: 12, fontWeight: 700 }}>{row.subjectName}</span>
-                  <span style={pillStyle()}>{row.subjectCode}</span>
-                  <span style={pillStyle()}>{row.schoolLevel === "shs" ? `Grade ${row.gradeLevel}` : "Grade 7-10"}</span>
-                  <span style={pillStyle(row.subjectType !== "Core")}>{row.subjectType}</span>
-                  <span style={pillStyle()}>{row.dailyMinutes ? `${row.dailyMinutes} min` : "—"}</span>
-                  <span style={pillStyle()}>{row.classesPerWeek ? `${row.classesPerWeek} classes` : "—"}</span>
-                </div>
-              ))}
+      {activeDrawer === "import" ? (
+        <div style={{ background: "#ffffff", border: "1px solid #e3e7ef", borderRadius: 14, padding: 16, marginBottom: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <h2 style={{ margin: 0, color: "#1f2c6f", fontSize: 18 }}>Import & Export Subjects (Excel/CSV)</h2>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                onClick={handleExportSubjectsCsv}
+                disabled={subjects.length === 0}
+                style={{
+                  ...secondaryActionStyle(),
+                  opacity: subjects.length === 0 ? 0.5 : 1,
+                  cursor: subjects.length === 0 ? "not-allowed" : "pointer",
+                }}
+              >
+                Export Subjects (CSV)
+              </button>
+              <button type="button" onClick={handleDownloadCsvTemplate} style={secondaryActionStyle()}>
+                Download CSV Template
+              </button>
+              <button type="button" onClick={() => setActiveDrawer(null)} style={smallActionStyle()}>
+                Close
+              </button>
             </div>
           </div>
-        ) : null}
-      </div>
+          <p style={{ margin: "6px 0 0", color: "#5d698d", fontSize: 13, lineHeight: 1.5 }}>
+            <strong style={{ color: "#1f2c6f" }}>Required Columns:</strong> Subject Name, Subject Code.
+          </p>
+          <p style={{ margin: "4px 0 0", color: "#64748b", fontSize: 12.5, lineHeight: 1.5 }}>
+            <strong style={{ color: "#475569" }}>Optional Columns:</strong>{" "}
+            {offeredLevels === "jhs_only"
+              ? "Subject Type (defaults to Core), Daily Minutes (defaults to active bell duration), Classes per Week (defaults to 4), Grade Level (7-10, 7, 8, 9, or 10), Program Scope (Universal, Regular, SP-STEM, SPA, SPJ, Intervention), Preferred Day, Preferred Slot, Double Period, Teaching Mode, Breakout Streams."
+              : "School Level (defaults to JHS), Subject Type (defaults to Core), Daily Minutes (defaults to bell duration), Classes per Week (defaults to 4), Grade Level (defaults to 7-10 for JHS), Program Scope (defaults to Universal), Term / Semester, Strand / Cluster, Preferred Day, Preferred Slot, Double Period, Teaching Mode, Breakout Streams."}
+          </p>
+
+          <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <input type="file" accept=".xlsx,.xls,.csv" onChange={handleImportFileChange} style={{ ...inputStyle(), paddingTop: 7, height: 38, maxWidth: 360 }} />
+            <button
+              type="button"
+              onClick={handleImportValidRows}
+              style={{
+                ...primaryActionStyle(),
+                opacity: !importPreviewRows.length || isParsingImport ? 0.5 : 1,
+                cursor: !importPreviewRows.length || isParsingImport ? "not-allowed" : "pointer",
+              }}
+              disabled={!importPreviewRows.length || isParsingImport}
+            >
+              Import Valid Rows
+            </button>
+            {isParsingImport ? <span style={{ color: "#5a678d", fontSize: 12 }}>Parsing file...</span> : null}
+          </div>
+
+          {importFileName ? (
+            <p style={{ margin: "10px 0 0", color: "#5a678d", fontSize: 12 }}>
+              File: {importFileName} • Valid rows: {importPreviewRows.length} • Errors: {importErrors.length}
+            </p>
+          ) : null}
+
+          {importErrors.length ? (
+            <div style={{ marginTop: 10, border: "1px solid #f1d1d6", background: "#fff7f8", borderRadius: 10, padding: 10 }}>
+              <p style={{ margin: 0, color: "#a44652", fontSize: 12, fontWeight: 700 }}>Import Errors</p>
+              <ul style={{ margin: "8px 0 0", paddingLeft: 18, color: "#8a4a55", fontSize: 12, display: "grid", gap: 4 }}>
+                {importErrors.slice(0, 8).map((error, index) => (
+                  <li key={`${error}-${index}`}>{error}</li>
+                ))}
+              </ul>
+              {importErrors.length > 8 ? <p style={{ margin: "8px 0 0", color: "#8a4a55", fontSize: 12 }}>+{importErrors.length - 8} more error(s)</p> : null}
+            </div>
+          ) : null}
+
+          {importPreviewRows.length ? (
+            <div style={{ marginTop: 10, border: "1px solid #dce3f2", background: "#fbfcff", borderRadius: 10, padding: 10 }}>
+              <p style={{ margin: 0, color: "#334174", fontSize: 12, fontWeight: 700 }}>Preview (first 8 valid rows)</p>
+              <div style={{ marginTop: 8, display: "grid", gap: 6 }}>
+                {importPreviewRows.slice(0, 8).map((row, index) => {
+                  const gradeText = row.schoolLevel === "shs"
+                    ? `Grade ${row.gradeLevel}`
+                    : String(row.gradeLevel || "7-10").includes("7-10")
+                    ? "Grades 7–10"
+                    : `Grade ${row.gradeLevel}`;
+                  const classNum = Number(row.classesPerWeek) || 0;
+                  return (
+                    <div key={`${row.subjectCode}-${row.schoolLevel}-${index}`} style={{ display: "grid", gridTemplateColumns: "1.4fr 0.8fr 0.9fr 0.8fr 0.8fr 0.9fr", gap: 8, alignItems: "center", border: "1px solid #e5eaf4", background: "#fff", borderRadius: 8, padding: "7px 8px" }}>
+                      <span style={{ color: "#27356f", fontSize: 12, fontWeight: 700 }}>{row.subjectName}</span>
+                      <span style={pillStyle()}>{row.subjectCode}</span>
+                      <span style={pillStyle()}>{gradeText}</span>
+                      <span style={pillStyle(row.subjectType !== "Core")}>{row.subjectType}</span>
+                      <span style={pillStyle()}>{row.dailyMinutes ? `${row.dailyMinutes} min` : "—"}</span>
+                      <span style={pillStyle()}>{classNum ? `${classNum} ${classNum === 1 ? "class" : "classes"}` : "—"}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {offeredLevels !== "shs_only" ? (
-        <SubjectsLevelPanel
-          title="Junior High School Subjects"
-          subtitle="Grouped by grade level & special program targeting (STE, SPA, SPJ, Universal)."
-          subjects={jhsSubjects}
-          editingId={editingId}
-          facultyMembers={facultyMembers}
-          onEdit={handleEditSubject}
-          onDelete={handleDeleteSubject}
-        />
+        <>
+          {(jhsBellAudit.shortfallSubjects.length > 0 ||
+            jhsBellAudit.overallocatedSubjects.length > 0 ||
+            jhsBellAudit.overflowingTracks.length > 0) ? (
+            <div
+              style={{
+                background: jhsBellAudit.overflowingTracks.length > 0
+                  ? "#fef2f2"
+                  : jhsBellAudit.shortfallSubjects.length > 0
+                    ? "#fffbeb"
+                    : "#eef2ff",
+                border: jhsBellAudit.overflowingTracks.length > 0
+                  ? "1.5px solid #f87171"
+                  : jhsBellAudit.shortfallSubjects.length > 0
+                    ? "1.5px solid #f59e0b"
+                    : "1.5px solid #818cf8",
+                borderRadius: 12,
+                padding: "10px 14px",
+                marginBottom: 12,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
+            >
+              <div style={{ fontSize: 12.5, color: "#1e293b", lineHeight: 1.45 }}>
+                <strong style={{ color: "#1f2c6f" }}>
+                  Whole-Week Bell Alignment ({jhsBell.bellSummaryLabel} • {jhsBell.weeklyBellCapacity} slots/wk):
+                </strong>{" "}
+                {jhsBellAudit.shortfallSubjects.length > 0 && (
+                  <span>
+                    <strong>{jhsBellAudit.shortfallSubjects.length}</strong> shortfall(s) ({jhsBellAudit.shortfallSubjects.slice(0, 4).map((s) => `${s.subjectCode}: ${s.weeklyLabel}`).join(", ")}).{" "}
+                  </span>
+                )}
+                {jhsBellAudit.overallocatedSubjects.length > 0 && (
+                  <span>
+                    <strong>{jhsBellAudit.overallocatedSubjects.length}</strong> over-allocated ({jhsBellAudit.overallocatedSubjects.slice(0, 4).map((s) => `${s.subjectCode}: ${s.classes}×→${s.recommendedClasses}×`).join(", ")}).{" "}
+                  </span>
+                )}
+                {jhsBellAudit.overflowingTracks.length > 0 && (
+                  <span style={{ color: "#991b1b", fontWeight: 700 }}>
+                    Track capacity exceeded: {jhsBellAudit.overflowingTracks.map((t) => `${t.trackName} (${t.slots}/${t.capacity})`).join(", ")}.
+                  </span>
+                )}
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {jhsBellAudit.shortfallSubjects.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleSyncLevelToBell("jhs", "shortfalls")}
+                    style={{
+                      border: "none",
+                      background: "#b45309",
+                      color: "#ffffff",
+                      borderRadius: 8,
+                      padding: "6px 12px",
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Sync Shortfalls Up
+                  </button>
+                )}
+                {jhsBellAudit.overallocatedSubjects.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleSyncLevelToBell("jhs", "optimize")}
+                    style={{
+                      border: "none",
+                      background: "#1f2c6f",
+                      color: "#ffffff",
+                      borderRadius: 8,
+                      padding: "6px 12px",
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Optimize Meetings Down
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          <SubjectsLevelPanel
+            title="Junior High School Subjects"
+            subtitle="Grouped by grade level & special program targeting (SP-STEM, SPA, SPJ, Universal)."
+            subjects={jhsSubjects}
+            editingId={editingId}
+            facultyMembers={facultyMembers}
+            bellInfo={jhsBell}
+            onEdit={handleEditSubject}
+            onDelete={handleDeleteSubject}
+          />
+        </>
       ) : null}
 
       {offeredLevels !== "jhs_only" ? (
-        <SubjectsLevelPanel
-          title="Senior High School Subjects"
-          subtitle="Grouped by semester context, grade level, and elective cluster."
-          subjects={shsSubjects}
-          editingId={editingId}
-          facultyMembers={facultyMembers}
-          onEdit={handleEditSubject}
-          onDelete={handleDeleteSubject}
-        />
+        <>
+          {(shsBellAudit.shortfallSubjects.length > 0 || shsBellAudit.overallocatedSubjects.length > 0) ? (
+            <div
+              style={{
+                background: shsBellAudit.shortfallSubjects.length > 0 ? "#fffbeb" : "#eef2ff",
+                border: shsBellAudit.shortfallSubjects.length > 0 ? "1.5px solid #f59e0b" : "1.5px solid #818cf8",
+                borderRadius: 12,
+                padding: "10px 14px",
+                marginBottom: 12,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
+            >
+              <span style={{ fontSize: 12.5, color: "#1e293b", fontWeight: 600 }}>
+                SHS Bell Alignment ({shsBell.bellSummaryLabel}): {shsBellAudit.shortfallSubjects.length} shortfall(s), {shsBellAudit.overallocatedSubjects.length} over-allocated.
+              </span>
+              <button
+                type="button"
+                onClick={() => handleSyncLevelToBell("shs", "both")}
+                style={{
+                  border: "none",
+                  background: "#1f2c6f",
+                  color: "#ffffff",
+                  borderRadius: 8,
+                  padding: "6px 12px",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                One-Click Sync SHS to Bell
+              </button>
+            </div>
+          ) : null}
+          <SubjectsLevelPanel
+            title="Senior High School Subjects"
+            subtitle="Grouped by semester context, grade level, and elective cluster."
+            subjects={shsSubjects}
+            editingId={editingId}
+            facultyMembers={facultyMembers}
+            bellInfo={shsBell}
+            onEdit={handleEditSubject}
+            onDelete={handleDeleteSubject}
+          />
+        </>
       ) : null}
 
       <ConfirmationModal
         open={confirmModal.open}
         title={confirmModal.title}
         message={confirmModal.message}
+        warningText={confirmModal.warningText}
         confirmLabel={confirmModal.confirmLabel}
+        confirmTone={confirmModal.confirmTone}
         onConfirm={confirmModal.onConfirm}
         onCancel={confirmModal.onCancel}
       />
@@ -1345,44 +2045,138 @@ Computer Systems Servicing 2,CSS2,SHS,Specialized,50,4,12,Last Semester,,TVL,160
   );
 }
 
-function ConfirmationModal({ open, message, onConfirm, onCancel, title = "Confirmation", confirmLabel = "Confirm" }) {
+function ConfirmationModal({ open, message, warningText = "", onConfirm, onCancel, title = "Confirmation", confirmLabel = "Confirm", confirmTone = "danger" }) {
+  useEffect(() => {
+    if (!open || !onCancel) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") onCancel();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, onCancel]);
+
   if (!open) return null;
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.45)", backdropFilter: "blur(3px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999 }}>
-      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 16, width: 440, maxWidth: "90%", padding: 24, boxShadow: "0 20px 25px -5px rgba(0,0,0,0.1), 0 10px 10px -5px rgba(0,0,0,0.04)" }}>
+    <div
+      onClick={() => onCancel && onCancel()}
+      style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.45)", backdropFilter: "blur(3px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999 }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 16, width: 440, maxWidth: "90%", padding: 24, boxShadow: "0 20px 25px -5px rgba(0,0,0,0.1), 0 10px 10px -5px rgba(0,0,0,0.04)" }}
+      >
         <h3 style={{ margin: "0 0 10px", color: "#1e293b", fontSize: 18, fontWeight: 700 }}>{title}</h3>
-        <p style={{ margin: "0 0 20px", color: "#475569", fontSize: 14, lineHeight: 1.5 }}>{message}</p>
+        <p style={{ margin: "0 0 14px", color: "#475569", fontSize: 14, lineHeight: 1.5 }}>{message}</p>
+        {warningText ? (
+          <div style={{ marginBottom: 16, padding: "8px 10px", borderRadius: 8, background: "#fffbeb", border: "1px solid #fde68a", color: "#92400e", fontSize: 12, fontWeight: 600, lineHeight: 1.45 }}>
+            {warningText}
+          </div>
+        ) : null}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
           <button type="button" onClick={onCancel} style={{ padding: "9px 18px", borderRadius: 8, background: "#f1f5f9", color: "#475569", fontWeight: 600, border: "1px solid #cbd5e1", cursor: "pointer" }}>Cancel</button>
-          <button type="button" onClick={onConfirm} style={{ padding: "9px 18px", borderRadius: 8, background: "#b53f4e", color: "#fff", fontWeight: 700, border: "none", cursor: "pointer" }}>{confirmLabel}</button>
+          <button type="button" onClick={onConfirm} style={{ padding: "9px 18px", borderRadius: 8, background: confirmTone === "primary" ? "#3B4197" : "#b53f4e", color: "#fff", fontWeight: 700, border: "none", cursor: "pointer" }}>{confirmLabel}</button>
         </div>
       </div>
     </div>
   );
 }
 
-function SubjectsLevelPanel({ title, subtitle, subjects, editingId, facultyMembers = [], onEdit, onDelete }) {
+function SubjectsLevelPanel({ title, subtitle, subjects, editingId, facultyMembers = [], bellInfo = null, onEdit, onDelete }) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [scopeFilter, setScopeFilter] = useState("ALL");
+
+  const isJhsPanel = !subjects.some((s) => s.schoolLevel === "shs");
+  const filteredSubjects = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return subjects.filter((sub) => {
+      if (query) {
+        const hay = `${sub.subjectName || ""} ${sub.subjectCode || ""} ${sub.programScope || ""} ${sub.strand || ""}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      if (isJhsPanel && scopeFilter !== "ALL") {
+        const tokens = parseScopeList(sub.programScope).map((t) => t.toLowerCase());
+        if (scopeFilter === "Universal") return tokens.includes("universal");
+        if (scopeFilter === "SP-STEM") return tokens.includes("sp-stem") || tokens.includes("ste");
+        return tokens.includes(scopeFilter.toLowerCase());
+      }
+      return true;
+    });
+  }, [subjects, searchQuery, scopeFilter, isJhsPanel]);
+
+  const typeOrder = { Core: 0, Applied: 1, Specialized: 2, Enrichment: 3 };
+
   return (
     <div style={{ background: "#ffffff", border: "1px solid #e3e7ef", borderRadius: 14, padding: 16, marginBottom: 16 }}>
-      <h2 style={{ margin: 0, color: "#1f2c6f", fontSize: 18 }}>{title}</h2>
-      <p style={{ margin: "6px 0 0", color: "#5d698d", fontSize: 13 }}>{subtitle}</p>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+        <div>
+          <h2 style={{ margin: 0, color: "#1f2c6f", fontSize: 18 }}>
+            {title} <span style={{ fontSize: 13, fontWeight: 600, color: "#64748b" }}>({filteredSubjects.length}/{subjects.length})</span>
+          </h2>
+          <p style={{ margin: "6px 0 0", color: "#5d698d", fontSize: 13 }}>{subtitle}</p>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <input
+            type="search"
+            placeholder="Search subject or code..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            style={{ ...inputStyle(), width: 210, height: 32, fontSize: 12.5 }}
+          />
+        </div>
+      </div>
 
-      {subjects.length === 0 ? (
-        <p style={{ margin: "12px 0 0", color: "#7a86a7", fontSize: 13 }}>No subjects added yet.</p>
+      {isJhsPanel && subjects.length > 0 ? (
+        <div style={{ marginTop: 10, display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {[
+            { value: "ALL", label: "All Programs" },
+            { value: "Universal", label: "Universal" },
+            { value: "Regular", label: "Regular" },
+            { value: "SP-STEM", label: "SP-STEM" },
+            { value: "SPA", label: "SPA" },
+            { value: "SPJ", label: "SPJ" },
+            { value: "Intervention", label: "Intervention" },
+          ].map((pill) => {
+            const active = scopeFilter === pill.value;
+            return (
+              <button
+                key={pill.value}
+                type="button"
+                onClick={() => setScopeFilter(pill.value)}
+                style={{
+                  border: active ? "1.5px solid #3B4197" : "1px solid #d9dfea",
+                  background: active ? "#eef2ff" : "#f8fafc",
+                  color: active ? "#3B4197" : "#4d5a84",
+                  fontWeight: active ? 700 : 600,
+                  borderRadius: 999,
+                  padding: "3px 10px",
+                  fontSize: 11,
+                  cursor: "pointer",
+                }}
+              >
+                {pill.label}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {filteredSubjects.length === 0 ? (
+        <p style={{ margin: "12px 0 0", color: "#7a86a7", fontSize: 13 }}>
+          {subjects.length === 0 ? "No subjects added yet." : "No subjects match your current search or program filter."}
+        </p>
       ) : (
         <div style={{ marginTop: 12, display: "grid", gap: 8 }}>
-          {subjects
+          {filteredSubjects
             .slice()
             .sort((left, right) => {
               const byGrade = getGradeSortValue(left) - getGradeSortValue(right);
-              if (byGrade !== 0) {
-                return byGrade;
-              }
+              if (byGrade !== 0) return byGrade;
+
+              const byType = (typeOrder[left.subjectType] ?? 9) - (typeOrder[right.subjectType] ?? 9);
+              if (byType !== 0) return byType;
 
               const bySemester = (left.semester || "").localeCompare(right.semester || "");
-              if (bySemester !== 0) {
-                return bySemester;
-              }
+              if (bySemester !== 0) return bySemester;
 
               return left.subjectName.localeCompare(right.subjectName);
             })
@@ -1392,6 +2186,7 @@ function SubjectsLevelPanel({ title, subtitle, subjects, editingId, facultyMembe
                 subject={subject}
                 isEditing={editingId === subject.id}
                 facultyMembers={facultyMembers}
+                bellInfo={bellInfo}
                 onEdit={onEdit}
                 onDelete={onDelete}
               />
@@ -1405,15 +2200,31 @@ function SubjectsLevelPanel({ title, subtitle, subjects, editingId, facultyMembe
 function renderScopeBadge(subject) {
   if (subject.schoolLevel === "jhs") {
     const scope = subject.programScope || "Universal";
+    const upper = scope.toUpperCase();
     let badgeStyle = { bg: "#f2f4f8", border: "#d9dfea", color: "#4d5a84" };
 
-    if (scope === "STE" || scope === "SP-STEM") {
+    if (upper === "STE" || upper === "SP-STEM") {
       badgeStyle = { bg: "#e6f4ea", border: "#a8dab5", color: "#137333" };
-    } else if (scope === "SPA") {
+    } else if (upper === "SPA") {
       badgeStyle = { bg: "#f3e8ff", border: "#d8b4fe", color: "#6b21a8" };
-    } else if (scope === "SPJ") {
+    } else if (upper === "SPJ") {
       badgeStyle = { bg: "#fff7ed", border: "#ffedd5", color: "#c2410c" };
+    } else if (upper === "INTERVENTION") {
+      badgeStyle = { bg: "#fef3c7", border: "#fde68a", color: "#92400e" };
+    } else if (scope.includes(",")) {
+      badgeStyle = { bg: "#eef2ff", border: "#c7d2fe", color: "#3730a3" };
     }
+
+    const displayScope =
+      scope === "Universal"
+        ? "Universal (All)"
+        : upper === "STE" || upper === "SP-STEM"
+        ? "SP-STEM Only"
+        : upper === "SPA"
+        ? "SPA Only"
+        : upper === "SPJ"
+        ? "SPJ Only"
+        : scope;
 
     return (
       <span
@@ -1430,7 +2241,7 @@ function renderScopeBadge(subject) {
           justifyContent: "center",
         }}
       >
-        {scope === "Universal" ? "Universal (All)" : (scope === "STE" || scope === "SP-STEM") ? "SP-STEM Only" : scope === "SPA" ? "SPA Only" : scope === "SPJ" ? "SPJ Only" : scope}
+        {displayScope}
       </span>
     );
   }
@@ -1458,18 +2269,30 @@ function renderScopeBadge(subject) {
   );
 }
 
-function SubjectRow({ subject, isEditing, onEdit, onDelete }) {
+function SubjectRow({ subject, isEditing, bellInfo = null, onEdit, onDelete }) {
   const isShs = subject.schoolLevel === "shs";
+  const resolvedBell = bellInfo || readStoredBellInfo(isShs ? "shs" : "jhs");
+  const audit = auditSubjectAgainstBell(subject, resolvedBell);
+  const classCount = audit.classes;
+  const isShortfall = audit.isShortfall;
+  const isOverallocated = audit.isOverallocated;
+  const hasShortened = (resolvedBell.shortenedDays || []).length > 0;
+  const slotPillText = hasShortened
+    ? `${audit.deliveredRegMinutes}m / ${audit.deliveredShortMinutes}m`
+    : `${audit.deliveredRegMinutes} min`;
+  const streamNames = Array.isArray(subject.breakoutStreams)
+    ? subject.breakoutStreams.map((s) => (typeof s === "object" && s ? s.name : String(s || ""))).filter(Boolean)
+    : [];
 
   return (
     <div
       style={{
-        border: isEditing ? "1px solid #cdd5ff" : "1px solid #e3e7ef",
+        border: isShortfall ? "1px solid #fcd34d" : isEditing ? "1px solid #cdd5ff" : "1px solid #e3e7ef",
         borderRadius: 10,
-        background: isEditing ? "#f3f6ff" : "#fbfcff",
+        background: isShortfall ? "#fffbeb" : isEditing ? "#f3f6ff" : "#fbfcff",
         padding: "10px 12px",
         display: "grid",
-        gridTemplateColumns: isShs ? "1.2fr 0.8fr 0.8fr 0.8fr 0.8fr 1.3fr 1.3fr auto" : "1.4fr 0.8fr 0.8fr 0.8fr 0.8fr 1.1fr auto",
+        gridTemplateColumns: isShs ? "1.3fr 0.75fr 0.75fr 0.85fr 1.05fr 1.2fr 1.2fr auto" : "1.5fr 0.75fr 0.75fr 0.85fr 1.1fr 1.1fr auto",
         alignItems: "center",
         gap: 8,
       }}
@@ -1478,6 +2301,16 @@ function SubjectRow({ subject, isEditing, onEdit, onDelete }) {
         <p style={{ margin: 0, color: "#25336f", fontSize: 13, fontWeight: 700 }}>{subject.subjectName}</p>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 2 }}>
           <span style={{ color: "#5d698f", fontSize: 11 }}>{subject.subjectCode}</span>
+          {isShortfall ? (
+            <span style={{ fontSize: 10, fontWeight: 700, background: "#fef3c7", color: "#92400e", border: "1px solid #fcd34d", padding: "1px 6px", borderRadius: 4 }}>
+              Shortfall ({audit.weeklyLabel} &lt; {audit.targetMins}m • Needs {audit.recommendedClasses}×)
+            </span>
+          ) : null}
+          {isOverallocated ? (
+            <span style={{ fontSize: 10, fontWeight: 700, background: "#eef2ff", color: "#3730a3", border: "1px solid #c7d2fe", padding: "1px 6px", borderRadius: 4 }}>
+              Can optimize to {audit.recommendedClasses}×/wk
+            </span>
+          ) : null}
           {subject.isDoublePeriod ? (
             <span style={{ fontSize: 10, fontWeight: 700, background: "#e0e7ff", color: "#3730a3", border: "1px solid #c7d2fe", padding: "1px 6px", borderRadius: 4 }}>
               Double Period
@@ -1495,7 +2328,7 @@ function SubjectRow({ subject, isEditing, onEdit, onDelete }) {
           ) : null}
           {subject.teachingMode === "breakout" || Number(subject.requiredTeachers) > 1 ? (
             <span style={{ fontSize: 10, fontWeight: 700, background: "#f3e8ff", color: "#6b21a8", border: "1px solid #d8b4fe", padding: "1px 6px", borderRadius: 4 }}>
-              Breakout ({subject.requiredTeachers || (Array.isArray(subject.breakoutStreams) ? subject.breakoutStreams.length : 2)} Teachers)
+              Breakout ({subject.requiredTeachers || (streamNames.length || 2)} Teachers{streamNames.length > 0 ? `: ${streamNames.join(", ")}` : ""})
             </span>
           ) : null}
         </div>
@@ -1503,8 +2336,18 @@ function SubjectRow({ subject, isEditing, onEdit, onDelete }) {
 
       <span style={pillStyle()}>{String(subject.gradeLevel || "").includes("7-10") ? "Grades 7–10" : `Grade ${subject.gradeLevel || 7}`}</span>
       <span style={pillStyle(subject.subjectType !== "Core")}>{subject.subjectType}</span>
-      <span style={pillStyle()}>{subject.dailyMinutes ? `${subject.dailyMinutes} min` : "—"}</span>
-      <span style={pillStyle()}>{subject.classesPerWeek ? `${subject.classesPerWeek} classes` : "—"}</span>
+      <span style={pillStyle()} title={`Bell-synced slot duration (${resolvedBell.bellSummaryLabel})`}>{slotPillText}</span>
+      <span
+        style={{
+          ...pillStyle(),
+          background: isShortfall ? "#fffbeb" : isOverallocated ? "#eef2ff" : "#f2f4f8",
+          borderColor: isShortfall ? "#fcd34d" : isOverallocated ? "#c7d2fe" : "#d9dfea",
+          color: isShortfall ? "#92400e" : isOverallocated ? "#3730a3" : "#4d5a84",
+        }}
+        title={`${audit.weeklyLabel} blended week (DepEd target: ${audit.targetMins}m/wk)`}
+      >
+        {classCount ? `${classCount}× • ${audit.weeklyLabel.replace("/wk", "")}` : "—"}
+      </span>
 
       {renderScopeBadge(subject)}
 
@@ -1556,6 +2399,12 @@ function selectStyle() {
   return {
     ...inputStyle(),
     appearance: "none",
+    paddingRight: 28,
+    backgroundImage:
+      "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E\")",
+    backgroundRepeat: "no-repeat",
+    backgroundPosition: "right 10px center",
+    backgroundSize: "12px 12px",
   };
 }
 
@@ -1638,12 +2487,12 @@ function smallDangerStyle() {
   };
 }
 
-function validateSubjectForm(formState) {
-  const errors = validateSubjectFormAll(formState);
+function validateSubjectForm(formState, bellDuration = null) {
+  const errors = validateSubjectFormAll(formState, bellDuration);
   return errors.length > 0 ? errors.join(" • ") : null;
 }
 
-function validateSubjectFormAll(formState) {
+function validateSubjectFormAll(formState, bellDuration = null) {
   const errors = [];
   if (formState.schoolLevel !== "jhs" && formState.schoolLevel !== "shs") {
     errors.push("School Level must be JHS or SHS.");
@@ -1672,13 +2521,45 @@ function validateSubjectFormAll(formState) {
 
   const daily = Number.parseFloat(formState.dailyMinutes);
   const classes = Number.parseInt(String(formState.classesPerWeek), 10);
+  const isDouble = Boolean(formState.isDoublePeriod);
+  const maxAllowedDaily = isDouble ? 240 : 120;
 
-  if (Number.isNaN(daily) || daily < 15 || daily > 120) {
-    errors.push("Daily Duration must be between 15 and 120 minutes.");
+  if (Number.isNaN(daily) || daily < 15 || daily > maxAllowedDaily) {
+    errors.push(`Daily Duration must be between 15 and ${maxAllowedDaily} minutes.`);
+  } else if (Number.isFinite(bellDuration) && bellDuration > 0) {
+    const slotCap = isDouble ? bellDuration * 2 : bellDuration;
+    if (daily > slotCap) {
+      errors.push(
+        `${Math.round(daily)}m/meeting exceeds the active ${bellDuration}m ${isDouble ? `Double Period (${slotCap}m)` : "single bell period"}.`
+      );
+    }
   }
 
   if (Number.isNaN(classes) || classes < 1 || classes > 8) {
     errors.push("Classes per Week must be between 1 and 8.");
+  }
+
+  if (formState.schoolLevel === "jhs" && !String(formState.programScope || "").trim()) {
+    errors.push("Select at least one Program Target Scope.");
+  }
+
+  if (isDouble && !Number.isNaN(classes) && classes < 2) {
+    errors.push("Double Period Block requires at least 2 classes per week.");
+  }
+
+  if (isDouble && formState.preferredPeriodSlot === "last") {
+    errors.push("Double Period Block cannot start on the Last Period.");
+  }
+
+  if (formState.preferredDayError) {
+    errors.push(formState.preferredDayError);
+  }
+
+  if (formState.preferredDay && formState.preferredDay !== "any" && !Number.isNaN(classes)) {
+    const maxSingleDay = isDouble ? 2 : 1;
+    if (classes > maxSingleDay) {
+      errors.push(`A subject with ${classes} classes/week cannot be locked to ${formState.preferredDay} only; choose "Any Day (Flexible)".`);
+    }
   }
 
   if (formState.schoolLevel === "shs" && !formState.semester) {
@@ -1689,9 +2570,16 @@ function validateSubjectFormAll(formState) {
 }
 
 function normalizeSubject(formState, existingId = null) {
-  const dailyMinutes = normalizeDailyMinutes(formState.dailyMinutes);
+  const bellInfo = getBellInfoForLevel(formState.schoolLevel);
+  const isDouble = Boolean(formState.isDoublePeriod);
+  const syncedDaily = (bellInfo.regularDuration || 60) * (isDouble ? 2 : 1);
+  const dailyMinutes = normalizeDailyMinutes(syncedDaily);
   const classesPerWeek = normalizeClassesPerWeek(formState.classesPerWeek);
-  const hoursPerWeek = computeHoursPerWeekFromWorkload(dailyMinutes, classesPerWeek);
+  const blended = computeBlendedWeeklyMinutes(classesPerWeek, bellInfo, {
+    isDoublePeriod: isDouble,
+    preferredDay: formState.preferredDay || "any",
+  });
+  const hoursPerWeek = Math.round(((blended.minWeeklyMins || dailyMinutes * classesPerWeek) / 60) * 100) / 100;
   const now = new Date().toISOString();
 
   return {
@@ -1704,6 +2592,7 @@ function normalizeSubject(formState, existingId = null) {
     dailyMinutes,
     classesPerWeek,
     hoursPerWeek,
+    targetWeeklyMinutes: getSubjectTargetWeeklyMinutes({ ...formState, dailyMinutes, classesPerWeek }, bellInfo),
     programScope: formState.schoolLevel === "jhs" ? (formState.programScope || "Universal") : "Universal",
     semester: formState.schoolLevel === "shs" ? formState.semester : "",
     strand: formState.schoolLevel === "shs" && formState.subjectType !== "Core" ? formState.strand : "",
@@ -1829,7 +2718,56 @@ function createContextKey(subject) {
   ].join("|");
 }
 
-function mapImportedRowToForm(row) {
+function parseBooleanFlag(value) {
+  if (typeof value === "boolean") return value;
+  const normalized = String(value || "").trim().toLowerCase();
+  return normalized === "true" || normalized === "1" || normalized === "yes" || normalized === "y" || normalized === "double";
+}
+
+function normalizePreferredDay(value) {
+  const raw = String(value || "").trim().toLowerCase();
+  if (!raw || raw === "any" || raw.includes("flexible")) return { day: "any", error: null };
+  if (raw === "mon" || raw.includes("monday")) return { day: "Monday", error: null };
+  if (raw === "tue" || raw.includes("tuesday")) return { day: "Tuesday", error: null };
+  if (raw === "wed" || raw.includes("wednesday")) return { day: "Wednesday", error: null };
+  if (raw === "thu" || raw.includes("thursday")) return { day: "Thursday", error: null };
+  if (raw === "fri" || raw.includes("friday")) return { day: "Friday", error: null };
+  return { day: "any", error: `Invalid Preferred Day "${value}" (use Any, Monday–Friday).` };
+}
+
+function normalizePreferredSlot(value) {
+  const raw = String(value || "").trim().toLowerCase();
+  if (!raw || raw === "any" || raw.includes("flexible")) return "any";
+  if (raw.includes("morning") || raw === "am" || raw.includes("before lunch")) return "morning";
+  if (raw.includes("afternoon") || raw === "pm" || raw.includes("after lunch")) return "afternoon";
+  if (raw.includes("last") || raw.includes("end of day")) return "last";
+  if (raw === "first" || raw.startsWith("1st") || raw === "1") return "1";
+  const numMatch = raw.match(/\b([1-9]|10)\b/);
+  if (numMatch) return numMatch[1];
+  return "any";
+}
+
+function normalizeImportedProgramScope(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "Universal";
+  const tokens = raw
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const low = part.toLowerCase();
+      if (low.includes("universal") || low === "all") return "Universal";
+      if (low === "regular") return "Regular";
+      if (low === "ste" || low === "sp-stem" || low === "stem") return "SP-STEM";
+      if (low === "spa") return "SPA";
+      if (low === "spj") return "SPJ";
+      if (low.includes("intervention") || low.includes("aral")) return "Intervention";
+      return part;
+    });
+  return serializeScopeList(Array.from(new Set(tokens))) || "Universal";
+}
+
+function mapImportedRowToForm(row, defaultSchoolLevel = "jhs", bellDurations = { jhs: 60, shs: 50 }) {
   if (!row || typeof row !== "object") {
     return null;
   }
@@ -1841,25 +2779,35 @@ function mapImportedRowToForm(row) {
 
   const subjectName = pickValue(normalizedRow, ["subjectname", "subject", "name"]);
   const subjectCode = pickValue(normalizedRow, ["subjectcode", "code"]);
-  const schoolLevel = normalizeSchoolLevel(pickValue(normalizedRow, ["schoollevel", "level"])) || "jhs";
+  const schoolLevel = normalizeSchoolLevel(pickValue(normalizedRow, ["schoollevel", "level"])) || (defaultSchoolLevel === "shs" ? "shs" : "jhs");
   const subjectType = normalizeSubjectType(pickValue(normalizedRow, ["subjecttype", "type"]), schoolLevel) || "Core";
-  const dailyMinutes = pickValue(normalizedRow, ["dailymintutes", "dailyminutes", "dailyduration", "dailymins"]) || "60";
-  const classesPerWeek = pickValue(normalizedRow, ["classesperweek", "classesweekly", "sessionsperweek", "classes"]) || "4";
+  const defaultBellDuration = String((schoolLevel === "shs" ? bellDurations?.shs : bellDurations?.jhs) || 60);
+  const dailyMinutesRaw = pickValue(normalizedRow, ["dailymintutes", "dailyminutes", "dailyduration", "dailymins"]) || defaultBellDuration;
+  const classesPerWeekRaw = pickValue(normalizedRow, ["classesperweek", "classesweekly", "sessionsperweek", "classes"]) || "4";
   const gradeLevelRaw = pickValue(normalizedRow, ["gradelevel", "grade"]);
   const semester = normalizeSemester(pickValue(normalizedRow, ["semester", "term"])) || (schoolLevel === "shs" ? "All 3 Terms" : "");
-  const programScope = pickValue(normalizedRow, ["programscope", "scope", "program"]);
+  const programScopeRaw = pickValue(normalizedRow, ["programscope", "scope", "program"]);
   const strand = pickValue(normalizedRow, ["strand", "cluster"]);
+  const totalHours = pickValue(normalizedRow, ["totalhours", "requiredhours"]);
   const isDoublePeriod = pickValue(normalizedRow, ["isdoubleperiod", "doubleperiod"]);
-  const preferredDay = pickValue(normalizedRow, ["preferredday", "day"]);
-  const preferredPeriodSlot = pickValue(normalizedRow, ["preferredperiodslot", "preferredslot", "slot"]);
+  const preferredDayRaw = pickValue(normalizedRow, ["preferredday", "day"]);
+  const preferredPeriodSlotRaw = pickValue(normalizedRow, ["preferredperiodslot", "preferredslot", "slot"]);
+  const teachingModeRaw = pickValue(normalizedRow, ["teachingmode", "mode"]).toLowerCase();
+  const breakoutStreamsRaw = pickValue(normalizedRow, ["breakoutstreams", "streams"]);
 
   if (!subjectName && !subjectCode) {
     return null;
   }
 
-  const normalizedDailyMinutes = normalizeDailyMinutes(dailyMinutes);
-  const normalizedClassesPerWeek = normalizeClassesPerWeek(classesPerWeek);
-  const derivedHoursPerWeek = computeHoursPerWeekFromWorkload(normalizedDailyMinutes, normalizedClassesPerWeek);
+  // Keep raw parsed numbers so invalid out-of-range values fail validation instead of silently clamping
+  const parsedDaily = Number.parseFloat(dailyMinutesRaw);
+  const parsedClasses = Number.parseInt(String(classesPerWeekRaw), 10);
+  const rawDailyMinutes = Number.isNaN(parsedDaily) ? NaN : Math.round(parsedDaily);
+  const rawClassesPerWeek = Number.isNaN(parsedClasses) ? NaN : parsedClasses;
+  const derivedHoursPerWeek =
+    Number.isFinite(rawDailyMinutes) && Number.isFinite(rawClassesPerWeek) && rawDailyMinutes > 0 && rawClassesPerWeek > 0
+      ? computeHoursPerWeekFromWorkload(rawDailyMinutes, rawClassesPerWeek)
+      : 0;
 
   let cleanName = subjectName;
   let cleanCode = subjectCode;
@@ -1868,6 +2816,17 @@ function mapImportedRowToForm(row) {
     cleanCode = subjectCode.replace(/\d+$/g, "").trim();
   }
 
+  const dayCheck = normalizePreferredDay(preferredDayRaw);
+  const normalizedStreams = breakoutStreamsRaw
+    ? breakoutStreamsRaw
+        .split(/[;|]/u)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 6)
+        .map((name) => ({ name, requiredMajor: "", defaultTeacherId: "" }))
+    : [];
+  const isBreakout = teachingModeRaw.includes("breakout") || normalizedStreams.length >= 2;
+
   return {
     id: `SUBJ-${cleanCode || "x"}-${Math.floor(Math.random() * 100000)}`,
     subjectName: cleanName,
@@ -1875,15 +2834,20 @@ function mapImportedRowToForm(row) {
     schoolLevel,
     gradeLevel: schoolLevel === "shs" ? normalizeShsGrade(gradeLevelRaw) : (normalizeJhsGrade(gradeLevelRaw) || "7-10"),
     subjectType,
-    dailyMinutes: normalizedDailyMinutes,
-    classesPerWeek: normalizedClassesPerWeek,
+    dailyMinutes: rawDailyMinutes,
+    classesPerWeek: rawClassesPerWeek,
     hoursPerWeek: derivedHoursPerWeek,
-    programScope: programScope || "Universal",
+    programScope: schoolLevel === "jhs" ? normalizeImportedProgramScope(programScopeRaw) : "Universal",
     semester: schoolLevel === "shs" ? semester : "",
     strand: schoolLevel === "shs" && subjectType !== "Core" ? strand : "",
-    isDoublePeriod: Boolean(isDoublePeriod),
-    preferredDay: preferredDay || "any",
-    preferredPeriodSlot: preferredPeriodSlot || "any",
+    totalHours: schoolLevel === "shs" ? (Number.parseInt(totalHours, 10) || 160) : null,
+    isDoublePeriod: parseBooleanFlag(isDoublePeriod),
+    preferredDay: dayCheck.day,
+    preferredDayError: dayCheck.error,
+    preferredPeriodSlot: normalizePreferredSlot(preferredPeriodSlotRaw),
+    teachingMode: isBreakout ? "breakout" : "single",
+    requiredTeachers: isBreakout ? Math.max(2, normalizedStreams.length || 2) : 1,
+    breakoutStreams: isBreakout ? normalizedStreams : [],
   };
 }
 
@@ -2028,7 +2992,10 @@ function stripAuditFields(subject) {
 
 function getGradeSortValue(subject) {
   if (subject.schoolLevel === "jhs") {
-    return 7;
+    const raw = String(subject.gradeLevel || "7-10").trim();
+    if (raw.includes("7-10") || raw.includes("7–10")) return 7.0;
+    const n = Number.parseInt(raw, 10);
+    return Number.isNaN(n) ? 7.9 : 7 + n * 0.01;
   }
 
   const parsed = Number.parseInt(String(subject.gradeLevel), 10);
@@ -2056,53 +3023,32 @@ function getInitialSubjects() {
       const schoolLevel = subject.schoolLevel === "shs" ? "shs" : "jhs";
       const normalizedType = normalizeSubjectTypeByLevel(subject.subjectType, schoolLevel);
       const code = String(subject.subjectCode || "").trim().toUpperCase();
-
-      let dailyMinutes = Number(subject.dailyMinutes) || 60;
-      let classesPerWeek = Number(subject.classesPerWeek) || 4;
-      let hoursPerWeek = Number(subject.hoursPerWeek);
-
       const scope = String(subject.programScope || "").toLowerCase();
-      if (code === "DEVREAD") {
-        if (classesPerWeek !== 1 || dailyMinutes !== 60 || hoursPerWeek !== 1) {
-          dailyMinutes = 60;
-          classesPerWeek = 1;
-          hoursPerWeek = 1;
-          needsSync = true;
-        }
-      } else if (code === "ELEMALG" || code === "ENVSCI") {
-        if (classesPerWeek !== 3 || dailyMinutes !== 60 || hoursPerWeek !== 3) {
-          dailyMinutes = 60;
-          classesPerWeek = 3;
-          hoursPerWeek = 3;
-          needsSync = true;
-        }
-      } else if (code === "HGP" || code === "ARAL") {
-        if (classesPerWeek !== 1 || dailyMinutes !== 60 || hoursPerWeek !== 1) {
-          dailyMinutes = 60;
-          classesPerWeek = 1;
-          hoursPerWeek = 1;
-          needsSync = true;
-        }
-      } else if (code === "ICT-STEM" || (code === "ICT" && scope.includes("stem") && !scope.includes("spj"))) {
-        if (classesPerWeek !== 3 || dailyMinutes !== 60 || hoursPerWeek !== 3) {
-          dailyMinutes = 60;
-          classesPerWeek = 3;
-          hoursPerWeek = 3;
-          needsSync = true;
-        }
-      } else if (schoolLevel === "jhs" && (normalizedType === "Core" || code === "TLE" || code === "SPASPEC" || code === "ICT-SPJ" || (code === "ICT" && !scope.includes("stem")))) {
-        if (classesPerWeek !== 4 || dailyMinutes !== 60 || hoursPerWeek !== 4) {
-          dailyMinutes = 60;
-          classesPerWeek = 4;
-          hoursPerWeek = 4;
-          needsSync = true;
-        }
-      }
 
-      if (Number.isNaN(hoursPerWeek) || !hoursPerWeek) {
-        hoursPerWeek = Math.round(((dailyMinutes * classesPerWeek) / 60) * 100) / 100;
+      const hasDaily = Number(subject.dailyMinutes) > 0;
+      const hasClasses = Number(subject.classesPerWeek) > 0;
+      const dailyMinutes = hasDaily ? Number(subject.dailyMinutes) : 60;
+
+      let fallbackClasses = 4;
+      if (code === "DEVREAD" || code === "HGP" || code === "ARAL" || normalizedType === "Enrichment") {
+        fallbackClasses = 1;
+      } else if (code === "ELEMALG" || code === "ENVSCI" || code === "ICT-STEM" || (code === "ICT" && scope.includes("stem") && !scope.includes("spj"))) {
+        fallbackClasses = 3;
+      }
+      const classesPerWeek = hasClasses ? Number(subject.classesPerWeek) : fallbackClasses;
+      const computedHours = Math.round(((dailyMinutes * classesPerWeek) / 60) * 100) / 100;
+      let hoursPerWeek = Number(subject.hoursPerWeek);
+      if (Number.isNaN(hoursPerWeek) || hoursPerWeek <= 0) {
+        hoursPerWeek = computedHours;
         needsSync = true;
       }
+      if (!hasDaily || !hasClasses) {
+        needsSync = true;
+      }
+
+      const targetWeeklyMinutes = Number(subject.targetWeeklyMinutes) > 0
+        ? Number(subject.targetWeeklyMinutes)
+        : getSubjectTargetWeeklyMinutes({ ...subject, schoolLevel, subjectType: normalizedType });
 
       let teachingMode = subject.teachingMode || (code === "SPASPEC" ? "breakout" : "single");
       let requiredTeachers = subject.requiredTeachers != null ? Number(subject.requiredTeachers) : (code === "SPASPEC" ? 3 : 1);
@@ -2127,6 +3073,7 @@ function getInitialSubjects() {
           dailyMinutes,
           classesPerWeek,
           hoursPerWeek,
+          targetWeeklyMinutes,
           programScope: subject.programScope || "Universal",
           gradeLevel: subject.gradeLevel || JHS_GRADE_BAND,
           semester: "",
@@ -2144,6 +3091,7 @@ function getInitialSubjects() {
         dailyMinutes,
         classesPerWeek,
         hoursPerWeek,
+        targetWeeklyMinutes,
         strand: normalizedType !== "Core" ? subject.strand || "" : "",
         teachingMode,
         requiredTeachers,
@@ -2152,7 +3100,11 @@ function getInitialSubjects() {
     });
 
     if (needsSync && typeof window !== "undefined") {
-      window.localStorage.setItem(SUBJECTS_STORAGE_KEY, JSON.stringify(synchronized));
+      try {
+        window.localStorage.setItem(SUBJECTS_STORAGE_KEY, JSON.stringify(synchronized));
+      } catch {
+        // ignore quota error during initial hydration
+      }
     }
 
     return synchronized;

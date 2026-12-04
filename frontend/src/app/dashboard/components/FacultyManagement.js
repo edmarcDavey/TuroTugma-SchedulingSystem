@@ -1,4 +1,4 @@
-// Utility to get all created sections as a Map(sectionId => section)
+3// Utility to get all created sections as a Map(sectionId => section)
 function getAllSectionsMap() {
   const map = new Map();
   if (typeof window === "undefined") return map;
@@ -144,7 +144,7 @@ function getScheduleConfigPeriodMinutes() {
       const regMin = Number(cfg?.jhs?.sessions?.regular?.duration || cfg?.jhs?.periodMinutes?.regular);
       if (regMin > 0) return regMin;
     }
-  } catch (e) {}
+  } catch (e) { }
   return 60; // Diadi NHS standard is 60 mins per period
 }
 
@@ -156,14 +156,16 @@ function calculateTeacherLoads(facultyList) {
   }
 
   const assignments = getActiveScheduleAssignments();
-  const periodMinutes = getScheduleConfigPeriodMinutes();
+  const jhsBellInfo = readStoredBellInfo("jhs");
+  const shsBellInfo = readStoredBellInfo("shs");
   const sectionsMap = getAllSectionsMap();
   const subjectsMap = getAllSubjectsMap();
 
   const facultyById = new Map(facultyList.map((f) => [f.id, f]));
 
-  // Count assigned periods and collect assigned sections / subjects per teacher
+  // Count assigned periods and true day-aware minutes per teacher
   const teacherPeriodCounts = {};
+  const teacherMinutesCounts = {};
   const teacherSectionsMap = {};
   const teacherSubjectsMap = {};
   const teacherDistinctPrepsMap = {};
@@ -172,6 +174,16 @@ function calculateTeacherLoads(facultyList) {
   const teacherAdvisorySectionMap = {};
 
   assignments.forEach((asgn) => {
+    const slotDay =
+      asgn.day ||
+      String(asgn.slotId || "")
+        .split("-")[0]
+        .trim();
+    const isShsAssign =
+      String(asgn.scheduleType || "").toLowerCase().startsWith("shs") ||
+      String(asgn.sectionId || "").toLowerCase().startsWith("shs");
+    const slotMins = getSlotMinutesForDay(slotDay, isShsAssign ? shsBellInfo : jhsBellInfo);
+
     const processTeacherAssignment = (tid) => {
       if (!tid) return;
 
@@ -209,6 +221,7 @@ function calculateTeacherLoads(facultyList) {
 
       if (!isAdvisoryHGPAbsorbed) {
         teacherPeriodCounts[tid] = (teacherPeriodCounts[tid] || 0) + 1;
+        teacherMinutesCounts[tid] = (teacherMinutesCounts[tid] || 0) + slotMins;
       }
 
       if (!teacherSectionsMap[tid]) teacherSectionsMap[tid] = new Map();
@@ -272,7 +285,8 @@ function calculateTeacherLoads(facultyList) {
   let highestAssignedHours = 0;
   facultyList.forEach((f) => {
     const pCount = teacherPeriodCounts[f.id] || 0;
-    const classroomHrs = Math.round(((pCount * periodMinutes) / 60) * 10) / 10;
+    const minsCount = teacherMinutesCounts[f.id] || 0;
+    const classroomHrs = Math.round((minsCount / 60) * 10) / 10;
     const isAdv = checkIsClassAdviser(f);
     // DepEd DO 005, s. 2024: Class Adviser equivalence is 5.0 hrs/wk (1 hr/day, which includes the 1h HGP period)
     const advCredit = isAdv && (pCount > 0 || teacherAbsorbedHGPMap[f.id]) ? 5 : 0;
@@ -285,7 +299,7 @@ function calculateTeacherLoads(facultyList) {
 
   return facultyList.map((faculty) => {
     const periodCount = teacherPeriodCounts[faculty.id] || 0;
-    const totalMinutes = periodCount * periodMinutes;
+    const totalMinutes = teacherMinutesCounts[faculty.id] || 0;
     const classroomContactHours = Math.round((totalMinutes / 60) * 10) / 10;
 
     const hasAdvisoryHGP = Boolean(teacherAbsorbedHGPMap[faculty.id]);
@@ -417,6 +431,7 @@ function calculateTeacherLoads(facultyList) {
 }
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
+import { readStoredBellInfo, getSlotMinutesForDay } from "../bellScheduleMath";
 
 const FACULTY_STORAGE_KEY = "turotugma_faculty";
 const SUBJECTS_STORAGE_KEY = "turotugma_subjects";
@@ -595,7 +610,7 @@ export default function FacultyManagement() {
             document.body.removeChild(link);
           }
           window.URL.revokeObjectURL(url);
-        } catch (_) {}
+        } catch (_) { }
       }, 60000);
     } catch (err) {
       console.error("Download trigger failed:", err);
@@ -1243,13 +1258,13 @@ Angelica M. Castillo,Female,EMP-2026-064,Master Teacher II,Probationary,angelica
       const nextFaculty = facultyMembers.map((member) =>
         member.id === editingId
           ? {
-              ...member,
-              ...normalized,
-              active: typeof member.active === "boolean" ? member.active : true,
-              assignedLoadPercent: Number.isFinite(member.assignedLoadPercent) ? member.assignedLoadPercent : 0,
-              createdAt: member.createdAt || normalized.createdAt,
-              updatedAt: new Date().toISOString(),
-            }
+            ...member,
+            ...normalized,
+            active: typeof member.active === "boolean" ? member.active : true,
+            assignedLoadPercent: Number.isFinite(member.assignedLoadPercent) ? member.assignedLoadPercent : 0,
+            createdAt: member.createdAt || normalized.createdAt,
+            updatedAt: new Date().toISOString(),
+          }
           : member
       );
 
@@ -1717,18 +1732,20 @@ Angelica M. Castillo,Female,EMP-2026-064,Master Teacher II,Probationary,angelica
           <button type="button" onClick={() => setShowImportPanel((prev) => !prev)} style={secondaryActionStyle()}>
             {showImportPanel ? "Hide Import" : "Import Teachers"}
           </button>
-          <button
-            type="button"
-            onClick={handleLoad64Dataset}
-            style={{
-              ...secondaryActionStyle(),
-              background: "#eef2ff",
-              color: "#3B4197",
-              border: "1px solid #c7d2fe",
-            }}
-          >
-            Load 64 Teachers
-          </button>
+          {false && (
+            <button
+              type="button"
+              onClick={handleLoad64Dataset}
+              style={{
+                ...secondaryActionStyle(),
+                background: "#eef2ff",
+                color: "#3B4197",
+                border: "1px solid #c7d2fe",
+              }}
+            >
+              Load 64 Teachers
+            </button>
+          )}
           <button type="button" onClick={handleClearAllFaculty} style={dangerActionStyle()}>
             Clear All Faculty
           </button>
@@ -1792,18 +1809,20 @@ Angelica M. Castillo,Female,EMP-2026-064,Master Teacher II,Probationary,angelica
             <button type="button" onClick={handleImportFacultyRows} style={primaryActionStyle()} disabled={!importPreviewRows.length || isParsingImport}>
               Import Valid Rows
             </button>
-            <button
-              type="button"
-              onClick={handleLoad64Dataset}
-              style={{
-                ...secondaryActionStyle(),
-                background: "#eef2ff",
-                color: "#3B4197",
-                border: "1px solid #c7d2fe",
-              }}
-            >
-              Load 64 Teachers Dataset
-            </button>
+            {false && (
+              <button
+                type="button"
+                onClick={handleLoad64Dataset}
+                style={{
+                  ...secondaryActionStyle(),
+                  background: "#eef2ff",
+                  color: "#3B4197",
+                  border: "1px solid #c7d2fe",
+                }}
+              >
+                Load 64 Teachers Dataset
+              </button>
+            )}
             {isParsingImport ? <span style={{ color: "#5a678d", fontSize: 12 }}>Parsing file...</span> : null}
           </div>
 
@@ -2791,7 +2810,7 @@ function formatSectionChip(sec) {
   // 3. Fallback for numeric sections: ensure 1-based indexing (never Section 0)
   const combined = `${name} ${rawId}`;
   const numMatch = combined.match(/\b(?:jhs|shs)?[-_·\s]*(\d{1,2})[-_·\s]+(\d+)\b/i) ||
-                   name.match(/^(?:Grade\s*|G)?(\d{1,2})\s*[-_·]\s*(?:Section\s*)?(\d+)$/i);
+    name.match(/^(?:Grade\s*|G)?(\d{1,2})\s*[-_·]\s*(?:Section\s*)?(\d+)$/i);
   if (numMatch) {
     const grade = numMatch[1];
     let secNum = parseInt(numMatch[2], 10);
@@ -2936,8 +2955,8 @@ function FacultyListRow({ member, isEditing, onEdit, onDelete, onToggleActive })
   const rawSubjects = Array.isArray(member.subjectExpertise) && member.subjectExpertise.length > 0
     ? member.subjectExpertise
     : Array.isArray(member.primaryExpertise)
-    ? member.primaryExpertise
-    : [];
+      ? member.primaryExpertise
+      : [];
   const formattedSubjects = rawSubjects
     .map((s) => {
       const str = String(s || "").trim();
@@ -3319,8 +3338,8 @@ function FacultyListRow({ member, isEditing, onEdit, onDelete, onToggleActive })
             prepsList.length > 0
               ? `Preparations: ${prepsList.join(", ")}`
               : formattedSubjects.length > 0
-              ? `Expertise: ${formattedSubjects.join(", ")}${compactGradesLabel ? ` (${compactGradesLabel})` : ""}`
-              : "No preparations assigned"
+                ? `Expertise: ${formattedSubjects.join(", ")}${compactGradesLabel ? ` (${compactGradesLabel})` : ""}`
+                : "No preparations assigned"
           }
           style={{
             fontSize: 11,
@@ -3519,8 +3538,8 @@ function FacultyTableRow({ member, isEditing, onEdit, onDelete, onToggleActive }
   const rawSubjects = Array.isArray(member.subjectExpertise) && member.subjectExpertise.length > 0
     ? member.subjectExpertise
     : Array.isArray(member.primaryExpertise)
-    ? member.primaryExpertise
-    : [];
+      ? member.primaryExpertise
+      : [];
   const formattedSubjects = rawSubjects
     .map((s) => {
       const str = String(s || "").trim();
@@ -4530,8 +4549,8 @@ function mapImportedFacultyRow(row, subjectOptions, unavailablePeriodOptions) {
   const contact = /^9\d{9}$/.test(cleanedPhone)
     ? `0${cleanedPhone}`
     : /^639\d{9}$/.test(cleanedPhone)
-    ? `+${cleanedPhone}`
-    : rawContactVal;
+      ? `+${cleanedPhone}`
+      : rawContactVal;
   const degree = pickRowValue(normalizedRow, ["degree", "highestdegree", "education"]);
   const major = pickRowValue(normalizedRow, ["major", "specialization"]);
   const minor = pickRowValue(normalizedRow, ["minor"]);

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { FaTachometerAlt, FaBuilding, FaUsers, FaBook, FaChalkboardTeacher, FaCalendarAlt, FaTable, FaChevronLeft, FaChevronRight, FaSignOutAlt, FaUserClock, FaExternalLinkAlt, FaBars, FaTimes } from "react-icons/fa";
 import { clearAdminSession } from "../../../auth";
+import { subscribeXamppSyncStatus } from "../../../xamppSync";
 
 export default function DashboardShell({ activeTab, onSelectTab, children }) {
   const [isMobile, setIsMobile] = useState(() => {
@@ -8,6 +9,12 @@ export default function DashboardShell({ activeTab, onSelectTab, children }) {
     return window.innerWidth <= 860 || (window.innerHeight <= 500 && window.innerWidth <= 1024);
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [syncStatus, setSyncStatus] = useState({ connected: false, engine: "offline" });
+
+  useEffect(() => {
+    const unsub = subscribeXamppSyncStatus((st) => setSyncStatus({ ...st }));
+    return () => unsub();
+  }, []);
 
   const [isCollapsed, setIsCollapsed] = useState(() => {
     try {
@@ -76,6 +83,13 @@ export default function DashboardShell({ activeTab, onSelectTab, children }) {
 
   const showCollapsedDesktop = !isMobile && isCollapsed;
   const activeNavLabel = navItems.find((i) => i.key === activeTab)?.label || "Admin Panel";
+  const isMysqlSync = syncStatus.connected && syncStatus.engine === "mysql";
+  const isApacheSync = syncStatus.connected && syncStatus.engine !== "mysql";
+  const syncTitle = isMysqlSync
+    ? "Connected to XAMPP MySQL (turotugma_db). All browsers & devices on this Wi-Fi share live data."
+    : isApacheSync
+      ? "Connected to XAMPP Apache (File Sync). Start MySQL in XAMPP Control Panel for phpMyAdmin tables."
+      : "XAMPP Apache is offline. Start Apache & MySQL in XAMPP Control Panel to sync across browsers and devices.";
 
   return (
     <main
@@ -306,7 +320,7 @@ export default function DashboardShell({ activeTab, onSelectTab, children }) {
           })}
         </nav>
 
-        {/* Footer / Portal Switcher & Logout (Pinned at bottom of viewport) */}
+        {/* Footer / Sync Status, Portal Switcher & Logout (Pinned at bottom of viewport) */}
         <div
           style={{
             marginTop: "auto",
@@ -316,6 +330,57 @@ export default function DashboardShell({ activeTab, onSelectTab, children }) {
             gap: 8,
           }}
         >
+          <div
+            title={syncTitle}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: showCollapsedDesktop ? "center" : "flex-start",
+              gap: showCollapsedDesktop ? 0 : 8,
+              padding: showCollapsedDesktop ? "7px 0" : "7px 11px",
+              borderRadius: 9,
+              background: isMysqlSync
+                ? "rgba(15, 23, 42, 0.45)"
+                : isApacheSync
+                  ? "rgba(30, 58, 138, 0.55)"
+                  : "rgba(51, 65, 85, 0.5)",
+              border: isMysqlSync
+                ? "1px solid rgba(34, 197, 94, 0.45)"
+                : isApacheSync
+                  ? "1px solid rgba(96, 165, 250, 0.45)"
+                  : "1px solid rgba(255, 255, 255, 0.18)",
+              fontSize: 11,
+              fontWeight: 700,
+              color: "#f8fafc",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+            }}
+          >
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: "50%",
+                background: isMysqlSync ? "#22c55e" : isApacheSync ? "#38bdf8" : "#f59e0b",
+                boxShadow: isMysqlSync
+                  ? "0 0 8px #22c55e"
+                  : isApacheSync
+                    ? "0 0 8px #38bdf8"
+                    : "none",
+                flexShrink: 0,
+              }}
+            />
+            {!showCollapsedDesktop && (
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                {isMysqlSync
+                  ? "MySQL Live LAN Sync"
+                  : isApacheSync
+                    ? "Apache File Sync"
+                    : "Local Browser Only"}
+              </span>
+            )}
+          </div>
+
           <a
             href="/public-dashboard"
             title="Preview Public / Teacher Timetable Portal"

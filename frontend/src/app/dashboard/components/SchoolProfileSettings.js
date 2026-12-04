@@ -7,6 +7,8 @@ import {
 } from "./depedSeals";
 import {
   getHistoricalSchoolYears,
+  syncHistoricalArchivesWithServer,
+  loadFullHistoricalYear,
   reuseSectionsFromYear,
   reuseSubjectsFromYear,
   reuseNamingThemesFromYear,
@@ -15,9 +17,21 @@ import {
   reusePublishedSchedulesFromYear,
   executeFullRolloverFromYear,
   archiveCurrentSchoolYearAndStartNew,
+  buildLiveSchoolYearSnapshot,
+  snapshotCurrentSchoolYear,
+  deleteHistoricalSchoolYear,
+  createFullSystemBackupPayload,
+  createFullSystemBackupPayloadAsync,
+  parseBackupJsonText,
+  restoreBackupPayload,
   validateAcademicYearLabel,
   ROLLOVER_AUDIT_KEY,
 } from "../historicalSchoolYears";
+import {
+  extractBellInfoFromLevelConfig,
+  auditSubjectsCatalogAgainstBell,
+  syncSubjectsArrayToBell,
+} from "../bellScheduleMath";
 
 const PROFILE_STORAGE_KEY = "turotugma_school_profile";
 const CONFIG_STORAGE_KEY = "turotugma_schedule_configurations";
@@ -93,273 +107,6 @@ export function compressImageToDataUrl(fileOrDataUrl, maxDim = 140, quality = 0.
   });
 }
 
-export const DEPED_SCHOOL_REGISTRY = [
-  {
-    schoolId: "300627",
-    schoolName: "DIADI NATIONAL HIGH SCHOOL",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Nueva Vizcaya",
-    district: "Diadi District",
-    address: "Poblacion, Diadi, Nueva Vizcaya",
-    schoolHeadName: "GABRIEL C. ULLANI EdD",
-    schoolHeadTitle: "Secondary School Principal II",
-    email: "300627@deped.gov.ph",
-    website: "www.deped-nv.com.ph",
-    schoolType: "Public Secondary (JHS & SHS)",
-    offeredLevels: "both",
-    schoolLogoUrl: "/diadi-nhs-logo.png",
-  },
-  {
-    schoolId: "300588",
-    schoolName: "BINTAWAN NATIONAL HIGH SCHOOL",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Nueva Vizcaya",
-    district: "Villaverde District",
-    address: "Bintawan Sur, Villaverde, Nueva Vizcaya",
-    schoolHeadName: "ROBERTO D. CUTILLON",
-    schoolHeadTitle: "School Principal IV",
-    email: "300588@deped.gov.ph",
-    website: "www.deped-nv.com.ph",
-    schoolType: "Public Secondary (JHS & SHS)",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "300590",
-    schoolName: "BAGABAG NATIONAL HIGH SCHOOL",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Nueva Vizcaya",
-    district: "Bagabag District",
-    address: "San Geronimo, Bagabag, Nueva Vizcaya",
-    schoolHeadName: "MARIO S. DELA CRUZ EdD",
-    schoolHeadTitle: "Secondary School Principal III",
-    email: "300590@deped.gov.ph",
-    website: "www.deped-nv.com.ph",
-    schoolType: "Public Secondary (JHS & SHS)",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "300600",
-    schoolName: "SOLANO HIGH SCHOOL",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Nueva Vizcaya",
-    district: "Solano District",
-    address: "Solano, Nueva Vizcaya",
-    schoolHeadName: "EDGARDO S. RAMOS PhD",
-    schoolHeadTitle: "Secondary School Principal IV",
-    email: "300600@deped.gov.ph",
-    website: "www.deped-nv.com.ph",
-    schoolType: "Public Secondary (JHS & SHS)",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "300615",
-    schoolName: "NUEVA VIZCAYA GENERAL COMPREHENSIVE HIGH SCHOOL (NVGCHS)",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Nueva Vizcaya",
-    district: "Bayombong District",
-    address: "Don Domingo Maddela, Bayombong, Nueva Vizcaya",
-    schoolHeadName: "FLORENTINO S. MANZANO EdD",
-    schoolHeadTitle: "Secondary School Principal IV",
-    email: "300615@deped.gov.ph",
-    website: "www.deped-nv.com.ph",
-    schoolType: "Public Secondary (JHS & SHS)",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "300630",
-    schoolName: "BAMBANG NATIONAL HIGH SCHOOL",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Nueva Vizcaya",
-    district: "Bambang District",
-    address: "Banggot, Bambang, Nueva Vizcaya",
-    schoolHeadName: "JESUS L. GUZMAN EdD",
-    schoolHeadTitle: "Secondary School Principal III",
-    email: "300630@deped.gov.ph",
-    website: "www.deped-nv.com.ph",
-    schoolType: "Public Secondary (JHS & SHS)",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "300631",
-    schoolName: "DUPAX DEL NORTE NATIONAL HIGH SCHOOL",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Nueva Vizcaya",
-    district: "Dupax del Norte District",
-    address: "Malasin, Dupax del Norte, Nueva Vizcaya",
-    schoolHeadName: "RONIE V. PACIS EdD",
-    schoolHeadTitle: "Secondary School Principal II",
-    email: "300631@deped.gov.ph",
-    website: "www.deped-nv.com.ph",
-    schoolType: "Public Secondary (JHS & SHS)",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "300632",
-    schoolName: "DUPAX DEL SUR NATIONAL HIGH SCHOOL",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Nueva Vizcaya",
-    district: "Dupax del Sur District",
-    address: "Domang, Dupax del Sur, Nueva Vizcaya",
-    schoolHeadName: "ARLENE B. CORPUZ",
-    schoolHeadTitle: "Secondary School Principal II",
-    email: "300632@deped.gov.ph",
-    website: "www.deped-nv.com.ph",
-    schoolType: "Public Secondary (JHS & SHS)",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "300620",
-    schoolName: "QUEZON NATIONAL HIGH SCHOOL",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Nueva Vizcaya",
-    district: "Quezon District",
-    address: "Aurora, Quezon, Nueva Vizcaya",
-    schoolHeadName: "NOEL M. CALIMAG EdD",
-    schoolHeadTitle: "Secondary School Principal II",
-    email: "300620@deped.gov.ph",
-    website: "www.deped-nv.com.ph",
-    schoolType: "Public Secondary (JHS & SHS)",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "300625",
-    schoolName: "KASIBU NATIONAL AGRICULTURAL SCHOOL",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Nueva Vizcaya",
-    district: "Kasibu District",
-    address: "Pao, Kasibu, Nueva Vizcaya",
-    schoolHeadName: "ARMANDO D. VALDEZ",
-    schoolHeadTitle: "Secondary School Principal II",
-    email: "300625@deped.gov.ph",
-    website: "www.deped-nv.com.ph",
-    schoolType: "Public Agricultural Secondary",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "300635",
-    schoolName: "SANTA FE NATIONAL HIGH SCHOOL",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Nueva Vizcaya",
-    district: "Santa Fe District",
-    address: "Poblacion, Santa Fe, Nueva Vizcaya",
-    schoolHeadName: "LEONORA P. RAMOS",
-    schoolHeadTitle: "Secondary School Principal II",
-    email: "300635@deped.gov.ph",
-    website: "www.deped-nv.com.ph",
-    schoolType: "Public Secondary (JHS & SHS)",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "300640",
-    schoolName: "ALFONSO CASTAÑEDA NATIONAL HIGH SCHOOL",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Nueva Vizcaya",
-    district: "Alfonso Castañeda District",
-    address: "Lublub, Alfonso Castañeda, Nueva Vizcaya",
-    schoolHeadName: "FERDINAND A. GARCIA",
-    schoolHeadTitle: "Secondary School Principal I",
-    email: "300640@deped.gov.ph",
-    website: "www.deped-nv.com.ph",
-    schoolType: "Public Secondary (JHS & SHS)",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "301234",
-    schoolName: "TUGUEGARAO CITY SCIENCE HIGH SCHOOL",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Tuguegarao City",
-    district: "Tuguegarao West District",
-    address: "Carig Sur, Tuguegarao City, Cagayan",
-    schoolHeadName: "MARIVIC S. MALANA PhD",
-    schoolHeadTitle: "Secondary School Principal IV",
-    email: "301234@deped.gov.ph",
-    website: "www.deped-tuguegarao.gov.ph",
-    schoolType: "Regional Science High School",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "301456",
-    schoolName: "ISABELA NATIONAL HIGH SCHOOL",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Ilagan City",
-    district: "Ilagan City District",
-    address: "San Vicente, City of Ilagan, Isabela",
-    schoolHeadName: "FELICIANO A. ESPIRITU EdD",
-    schoolHeadTitle: "Secondary School Principal IV",
-    email: "301456@deped.gov.ph",
-    website: "www.deped-isabela.gov.ph",
-    schoolType: "Public Secondary (JHS & SHS)",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "301789",
-    schoolName: "CAGAYAN NATIONAL HIGH SCHOOL",
-    region: "Region II – Cagayan Valley",
-    division: "Schools Division of Tuguegarao City",
-    district: "Tuguegarao Central District",
-    address: "San Gabriel, Tuguegarao City, Cagayan",
-    schoolHeadName: "ELIZABETH M. CALLO EdD",
-    schoolHeadTitle: "Secondary School Principal IV",
-    email: "301789@deped.gov.ph",
-    website: "www.deped-tuguegarao.gov.ph",
-    schoolType: "Public Secondary (JHS & SHS)",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "305411",
-    schoolName: "RAMON MAGSAYSAY HIGH SCHOOL",
-    region: "National Capital Region (NCR)",
-    division: "Schools Division Office of Manila",
-    district: "District IV Manila",
-    address: "Espana Blvd, Sampaloc, Manila",
-    schoolHeadName: "CORAZON C. SANTOS EdD",
-    schoolHeadTitle: "Secondary School Principal IV",
-    email: "305411@deped.gov.ph",
-    website: "www.depedmanila.ph",
-    schoolType: "Public Secondary (JHS & SHS)",
-    offeredLevels: "both",
-  },
-  {
-    schoolId: "305418",
-    schoolName: "MANILA SCIENCE HIGH SCHOOL",
-    region: "National Capital Region (NCR)",
-    division: "Schools Division Office of Manila",
-    district: "District V Manila",
-    address: "Taft Ave cor. Padre Faura St., Ermita, Manila",
-    schoolHeadName: "EVA C. DEL ROSARIO PhD",
-    schoolHeadTitle: "Secondary School Principal IV",
-    email: "305418@deped.gov.ph",
-    website: "www.depedmanila.ph",
-    schoolType: "Special Science High School",
-    offeredLevels: "both",
-  },
-];
-
-export function calculateProfileCompleteness(profile) {
-  if (!profile) return { score: 0, checks: [] };
-  const checks = [
-    { key: "schoolType", weight: 20, label: "School Type", isMet: Boolean(profile?.schoolType?.trim()) },
-    { key: "schoolName", weight: 25, label: "School Name", isMet: Boolean(profile?.schoolName?.trim()) },
-    { key: "levels", weight: 15, label: "Levels Offered", isMet: Boolean(profile?.offeredLevels?.trim()) },
-    { key: "division_region", weight: 20, label: "Division & Region", isMet: Boolean(profile?.division?.trim() && profile?.region?.trim()) },
-    { key: "address", weight: 10, label: "District & Campus Address", isMet: Boolean(profile?.district?.trim() && profile?.address?.trim()) },
-    {
-      key: "seals",
-      weight: 10,
-      label: "Official Seals",
-      isMet: Boolean(
-        profile?.brandingByLevel ||
-        profile?.showDepEdSeal !== false ||
-        profile?.showSchoolSeal !== false ||
-        profile?.depedLogoUrl ||
-        profile?.schoolLogoUrl
-      ),
-    },
-  ];
-  const score = checks.reduce((acc, c) => acc + (c.isMet ? c.weight : 0), 0);
-  return { score, checks };
-}
-
 export function getLevelBranding(profile, level = "jhs") {
   const lvl = level === "shs" ? "shs" : "jhs";
   const defaultSchoolLogo = (profile?.schoolLogoUrl && profile.schoolLogoUrl.startsWith("data:"))
@@ -400,7 +147,7 @@ export function getLevelBranding(profile, level = "jhs") {
 
 
 export const SCHOOL_PROFILE_TABS = [
-  { id: "profile", label: "School Profile" },
+  { id: "profile", label: "DNHS Profile & Signatories" },
   { id: "scheduling", label: "Scheduling Configurations" },
   { id: "academic_years", label: "Academic Years & Historical Archives" },
 ];
@@ -408,7 +155,7 @@ export const SCHOOL_PROFILE_TABS = [
 export const DEPED_PRESETS = [
   {
     id: "diadi_standard_60",
-    name: "DepEd Standard (Option A — Diadi NHS)",
+    name: "DepEd MATATAG 4-Day Standard (60m)",
     badge: "60m • 8 Periods",
     description: "4 meetings × 60m (240 mins/wk) Core, 20m Recess, 60m Lunch, 10m Afternoon Break",
     config: {
@@ -495,8 +242,146 @@ export function getOrdinalPeriodPairLabel(p1, p2) {
   return `${getOrdinalNumber(p1)} & ${getOrdinalNumber(p2)} Periods`;
 }
 
+export function getActiveTermOptions(academicYear = "2026-2027", _offeredLevels = "both") {
+  const match = String(academicYear || "").match(/^(\d{4})-(\d{4})$/);
+  const startYear = match ? Number(match[1]) : 2026;
+  const endYear = match ? Number(match[2]) : 2027;
+
+  return [
+    { value: "Term 1", legacyMatch: "Quarter 1", label: `Term 1 (Jun 8 – Sep 15, ${startYear})` },
+    { value: "Term 2", legacyMatch: "Quarter 2", label: `Term 2 (Sep 16 – Dec 18, ${startYear})` },
+    { value: "Term 3", legacyMatch: "Quarter 3", altLegacyMatch: "Quarter 4", label: `Term 3 (Jan 4 – Apr 8, ${endYear})` },
+  ];
+}
+
+function parseTimeStrToMins(timeStr, fallbackMins = 450) {
+  const parts = String(timeStr || "").split(":").map(Number);
+  if (parts.length < 2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) {
+    return fallbackMins;
+  }
+  return parts[0] * 60 + parts[1];
+}
+
+function clampPeriodDuration(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return 60;
+  return Math.max(20, Math.min(120, Math.round(n)));
+}
+
+function clampBreakDuration(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return 15;
+  return Math.max(5, Math.min(90, Math.round(n)));
+}
+
+function getDepEdSubjectRule(sub, bellDuration = 60) {
+  if (!sub) {
+    return { tier: "do012_priority5", targetWeeklyMinutes: 225, label: "DepEd DO 012 Core" };
+  }
+  const lvl = String(sub.schoolLevel || sub.educationLevel || sub.level || "jhs").toLowerCase();
+  const code = String(sub.subjectCode || "").trim().toUpperCase();
+  const name = String(sub.subjectName || "").trim().toLowerCase();
+  const scope = String(sub.programScope || "").toLowerCase();
+  const subType = String(sub.subjectType || "").trim();
+
+  if (lvl.includes("shs") || lvl.includes("senior")) {
+    return code.startsWith("PEH")
+      ? { tier: "shs_peh", targetWeeklyMinutes: 90, label: "SHS PEH" }
+      : { tier: "shs_standard", targetWeeklyMinutes: 200, label: "SHS DO 017 Standard" };
+  }
+
+  if (code === "HGP" || code === "ARAL" || code === "DEVREAD" || subType === "Enrichment") {
+    return { tier: "enrichment", targetWeeklyMinutes: 45, label: "DO 012 Guidance / Enrichment (45m/wk)" };
+  }
+
+  if (
+    code === "ELEMALG" ||
+    code === "ENVSCI" ||
+    code === "ICT-STEM" ||
+    (scope.includes("stem") && !scope.includes("spj"))
+  ) {
+    return { tier: "local_elective", targetWeeklyMinutes: 135, label: "DNHS Special Program Elective" };
+  }
+
+  const isPriority5 =
+    code === "ENG" ||
+    code === "MATH" ||
+    code === "SCI" ||
+    code === "VE" ||
+    code === "ESP" ||
+    code === "GMRC" ||
+    name === "english" ||
+    name === "mathematics" ||
+    name === "science" ||
+    name.includes("values education") ||
+    name.includes("gmrc");
+
+  if (isPriority5) {
+    return {
+      tier: "do012_priority5",
+      targetWeeklyMinutes: 225,
+      label: bellDuration >= 60 ? "DO 012 Core (4× at 60m)" : "DO 012 Core (5× at 45–55m)",
+    };
+  }
+
+  // FIL, AP, MAPEH, TLE, SPASPEC, ICT-SPJ, and other JHS learning areas:
+  // DO 012 Option A (<50m) requires 5x/wk = 225m; Option B (>=50m) allows 4x/wk = 200m+
+  if (bellDuration < 50) {
+    return { tier: "do012_flex4", targetWeeklyMinutes: 225, label: "DO 012 Option A (5× at 45m)" };
+  }
+  return { tier: "do012_flex4", targetWeeklyMinutes: 200, label: "DO 012 Option B (4× at 50–60m)" };
+}
+
+function getSubjectTargetWeeklyMinutes(sub, bellDuration = 60) {
+  return getDepEdSubjectRule(sub, bellDuration).targetWeeklyMinutes;
+}
+
+function reconcileBreaksForPeriodCount(breaks = {}, nextPeriodCount = 8) {
+  const maxSlot = Math.max(0, nextPeriodCount - 1);
+  const next = {
+    morning: { ...(breaks.morning || { enabled: true, duration: 20, afterPeriod: 2 }) },
+    lunch: { ...(breaks.lunch || { enabled: true, duration: 60, afterPeriod: 4 }) },
+    afternoon: { ...(breaks.afternoon || { enabled: false, duration: 10, afterPeriod: 6 }) },
+  };
+
+  if (maxSlot < 1) {
+    next.morning.enabled = false;
+    next.lunch.enabled = false;
+    next.afternoon.enabled = false;
+    return next;
+  }
+
+  const order = ["morning", "lunch", "afternoon"];
+  let minAllowed = 1;
+
+  // Work backward/forward so enabled breaks stay strictly ordered within [1, maxSlot]
+  const enabledKeys = order.filter((k) => next[k]?.enabled);
+  enabledKeys.forEach((key, idx) => {
+    const remainingAfter = enabledKeys.length - 1 - idx;
+    const maxForKey = maxSlot - remainingAfter;
+    if (minAllowed > maxForKey) {
+      next[key].enabled = false;
+      return;
+    }
+    const rawPos = Number(next[key].afterPeriod) || minAllowed;
+    const clampedPos = Math.max(minAllowed, Math.min(maxForKey, rawPos));
+    next[key].afterPeriod = clampedPos;
+    minAllowed = clampedPos + 1;
+  });
+
+  // Also clamp disabled breaks' stored afterPeriod so re-enabling starts cleanly
+  order.forEach((key) => {
+    if (!next[key].enabled) {
+      const rawPos = Number(next[key].afterPeriod) || 1;
+      next[key].afterPeriod = Math.max(1, Math.min(maxSlot, rawPos));
+    }
+  });
+
+  return next;
+}
+
 const DEFAULT_PROFILE = {
-  schoolType: "Basic Education (K-12)", // 'Basic Education (K-12)' | 'Higher Education (CHED)' | 'Technical-Vocational (TESDA)' | 'Integrated / Others'
+  schoolType: "Public Secondary (DepEd K-12)",
   schoolName: "DIADI NATIONAL HIGH SCHOOL",
   schoolId: "300627",
   division: "Schools Division of Nueva Vizcaya",
@@ -554,9 +439,9 @@ const DEFAULT_PROFILE = {
   shsActiveTerm: "Term 1", // 'Term 1' | 'Term 2' | 'Term 3'
   shsSemester: "First Semester", // for legacy cohort
   shsTermsConfig: {
-    term1: { name: "Term 1", startDate: "2026-08-24", endDate: "2026-11-20", instructionalWeeks: 12, openingDays: 3, endDays: 2 },
-    term2: { name: "Term 2", startDate: "2026-11-23", endDate: "2027-02-26", instructionalWeeks: 12, openingDays: 0, endDays: 3 },
-    term3: { name: "Term 3", startDate: "2027-03-01", endDate: "2027-06-04", instructionalWeeks: 12, openingDays: 0, endDays: 5 },
+    term1: { name: "Term 1", startDate: "2026-06-08", endDate: "2026-09-15", instructionalWeeks: 13, openingDays: 3, endDays: 2 },
+    term2: { name: "Term 2", startDate: "2026-09-16", endDate: "2026-12-18", instructionalWeeks: 13, openingDays: 0, endDays: 3 },
+    term3: { name: "Term 3", startDate: "2027-01-04", endDate: "2027-04-08", instructionalWeeks: 13, openingDays: 0, endDays: 5 },
   },
   schoolHeadName: "GABRIEL C. ULLANI EdD",
   schoolHeadTitle: "Secondary School Principal II",
@@ -902,8 +787,8 @@ export default function SchoolProfileSettings() {
   const [activeSession, setActiveSession] = useState("regular"); // 'regular' | 'shortened'
   const [profile, setProfile] = useState(() => getInitialProfile());
   const [configs, setConfigs] = useState(() => getInitialConfigs());
+  const [liveSubjects, setLiveSubjects] = useState([]);
   const [showPeriodCalculator, setShowPeriodCalculator] = useState(false);
-  const [showDepEdCompliance, setShowDepEdCompliance] = useState(false);
   const [showDirectUrlInput, setShowDirectUrlInput] = useState(false);
   const [notice, setNotice] = useState("");
   const [noticeType, setNoticeType] = useState("success");
@@ -920,11 +805,76 @@ export default function SchoolProfileSettings() {
 
   // Historical School Years Archives & Rollover State
   const [historicalYears, setHistoricalYears] = useState(() => getHistoricalSchoolYears());
+  const [liveDataVersion, setLiveDataVersion] = useState(0);
+  const [archiveSearchQuery, setArchiveSearchQuery] = useState("");
+  const [archiveTypeFilter, setArchiveTypeFilter] = useState("all"); // "all" | "school" | "imported" | "sample"
+  const [archiveViewMode, setArchiveViewMode] = useState("cards"); // "cards" | "table"
+  const [archivePage, setArchivePage] = useState(1);
+  const [loadingArchiveYearId, setLoadingArchiveYearId] = useState(null);
+  const [showAuditHistory, setShowAuditHistory] = useState(false);
   const [inspectingYear, setInspectingYear] = useState(null);
   const [inspectLevel, setInspectLevel] = useState("jhs");
   const [inspectSubTab, setInspectSubTab] = useState("overview");
+  const [inspectScheduleSectionId, setInspectScheduleSectionId] = useState("");
+  const [inspectScheduleMode, setInspectScheduleMode] = useState("section"); // "section" | "teacher"
+  const [inspectScheduleTeacherId, setInspectScheduleTeacherId] = useState("");
+  const [deletingArchiveId, setDeletingArchiveId] = useState(null);
+  const [backupImportPreview, setBackupImportPreview] = useState(null);
+  const [backupImportError, setBackupImportError] = useState("");
+  const backupFileInputRef = useRef(null);
+  const archivedPrintRef = useRef(null);
   const [reuseModalYear, setReuseModalYear] = useState(null);
+  const [confirmFullRollover, setConfirmFullRollover] = useState(false);
   const [reuseTargetLevel, setReuseTargetLevel] = useState("both");
+
+  useEffect(() => {
+    setConfirmFullRollover(false);
+  }, [reuseModalYear]);
+
+  useEffect(() => {
+    setArchivePage(1);
+  }, [archiveSearchQuery, archiveTypeFilter, archiveViewMode]);
+
+  useEffect(() => {
+    let active = true;
+    const syncArchives = async () => {
+      const res = await syncHistoricalArchivesWithServer();
+      if (active && Array.isArray(res?.archives)) {
+        setHistoricalYears(res.archives);
+      }
+    };
+    syncArchives();
+    const bumpLiveVersion = () => {
+      if (active) setLiveDataVersion((v) => v + 1);
+    };
+    const onRemote = () => {
+      syncArchives();
+      bumpLiveVersion();
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("turotugma:xampp-remote-update", onRemote);
+      window.addEventListener("turotugma:sections-updated", bumpLiveVersion);
+      window.addEventListener("turotugma:faculty-updated", bumpLiveVersion);
+      window.addEventListener("turotugma_faculty_updated", bumpLiveVersion);
+      window.addEventListener("turotugma:subjects-updated", bumpLiveVersion);
+      window.addEventListener("turotugma_subjects_updated", bumpLiveVersion);
+      window.addEventListener("turotugma:schedule-updated", bumpLiveVersion);
+      window.addEventListener("turotugma:config-updated", bumpLiveVersion);
+    }
+    return () => {
+      active = false;
+      if (typeof window !== "undefined") {
+        window.removeEventListener("turotugma:xampp-remote-update", onRemote);
+        window.removeEventListener("turotugma:sections-updated", bumpLiveVersion);
+        window.removeEventListener("turotugma:faculty-updated", bumpLiveVersion);
+        window.removeEventListener("turotugma_faculty_updated", bumpLiveVersion);
+        window.removeEventListener("turotugma:subjects-updated", bumpLiveVersion);
+        window.removeEventListener("turotugma_subjects_updated", bumpLiveVersion);
+        window.removeEventListener("turotugma:schedule-updated", bumpLiveVersion);
+        window.removeEventListener("turotugma:config-updated", bumpLiveVersion);
+      }
+    };
+  }, []);
   const [reuseOptions, setReuseOptions] = useState({
     sections: true,
     themes: true,
@@ -954,6 +904,7 @@ export default function SchoolProfileSettings() {
     const check = validateAcademicYearLabel(profile.academicYear);
     return check.valid ? check.normalized : "2026-2027";
   });
+  const [isEditingActiveYearLabel, setIsEditingActiveYearLabel] = useState(false);
 
   useEffect(() => {
     const check = validateAcademicYearLabel(profile.academicYear);
@@ -1000,11 +951,41 @@ export default function SchoolProfileSettings() {
   });
 
   const [isHeaderPreviewOpen, setIsHeaderPreviewOpen] = useState(true);
+  const [isEditingIdentity, setIsEditingIdentity] = useState(false);
   const [lastSavedTime, setLastSavedTime] = useState(() => new Date());
   const [saveStatus, setSaveStatus] = useState("saved");
   const isInitialMount = useRef(true);
 
-  const completeness = useMemo(() => calculateProfileCompleteness(profile), [profile]);
+  const emailError = useMemo(() => {
+    const trimmed = String(profile.email || "").trim();
+    if (!trimmed) return null;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      return "Please enter a valid institutional email (e.g. 300627@deped.gov.ph).";
+    }
+    return null;
+  }, [profile.email]);
+
+  const websiteError = useMemo(() => {
+    const trimmed = String(profile.website || "").trim();
+    if (!trimmed) return null;
+    if (!/^(https?:\/\/)?([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(\/\S*)?$/.test(trimmed)) {
+      return "Please enter a valid website URL (e.g. www.deped-nv.com.ph).";
+    }
+    return null;
+  }, [profile.website]);
+
+  const hasBlankSignatory = useMemo(() => {
+    const sigObj =
+      (profile.signatoriesByLevel && profile.signatoriesByLevel[signatoryLevel]) ||
+      DEFAULT_SIGNATORIES_BY_LEVEL[signatoryLevel] ||
+      DEFAULT_SIGNATORIES_BY_LEVEL.jhs;
+    const preparedList = Array.isArray(sigObj.preparedBy) ? sigObj.preparedBy : [];
+    const hasEmptyPrepared = preparedList.some((s) => !String(s?.name || "").trim());
+    const hasEmptyConformed = sigObj.showConformed !== false && !String(sigObj.conformed?.name || "").trim();
+    const hasEmptyRecommending = !String(sigObj.recommendingApproval?.name || "").trim();
+    const hasEmptyApproved = !String(sigObj.approved?.name || "").trim();
+    return hasEmptyPrepared || hasEmptyConformed || hasEmptyRecommending || hasEmptyApproved;
+  }, [profile.signatoriesByLevel, signatoryLevel]);
 
   const activeStats = useMemo(() => {
     if (typeof window === "undefined") {
@@ -1049,7 +1030,7 @@ export default function SchoolProfileSettings() {
     } catch {
       return { jhsSections: 8, shsSections: 6, jhsFaculty: 16, shsFaculty: 12, totalSubjects: 27 };
     }
-  }, [newYearModalOpen, historicalYears]);
+  }, [newYearModalOpen, historicalYears, liveDataVersion]);
 
   useEffect(() => {
     if (profile.offeredLevels === "jhs_only") {
@@ -1064,12 +1045,45 @@ export default function SchoolProfileSettings() {
   }, [profile.offeredLevels, activeLevel, inspectLevel, reuseTargetLevel]);
 
   useEffect(() => {
+    const syncLiveSubjects = () => {
+      if (typeof window === "undefined") return;
+      try {
+        const raw = window.localStorage.getItem("turotugma_subjects");
+        const parsed = raw ? JSON.parse(raw) : null;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setLiveSubjects(parsed);
+          return;
+        }
+      } catch {
+        // Fallback to default MATATAG subjects
+      }
+      setLiveSubjects(Array.isArray(DEFAULT_MATATAG_SUBJECTS) ? DEFAULT_MATATAG_SUBJECTS : []);
+    };
+    syncLiveSubjects();
+    const handleStorage = (e) => {
+      if (!e.key || e.key === "turotugma_subjects") syncLiveSubjects();
+    };
+    window.addEventListener("storage", handleStorage);
+    window.addEventListener("turotugma_subjects_updated", syncLiveSubjects);
+    return () => {
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("turotugma_subjects_updated", syncLiveSubjects);
+    };
+  }, []);
+
+  useEffect(() => {
     if (isInitialMount.current) {
       isInitialMount.current = false;
       return;
     }
     // Block auto-save if any profile input has a validation error
-    if (schoolNameError || schoolIdError || !validateAcademicYearLabel(profile.academicYear).valid) {
+    if (
+      schoolNameError ||
+      schoolIdError ||
+      emailError ||
+      websiteError ||
+      !validateAcademicYearLabel(profile.academicYear).valid
+    ) {
       setSaveStatus("error");
       return;
     }
@@ -1084,11 +1098,12 @@ export default function SchoolProfileSettings() {
         setLastSavedTime(new Date());
       } catch (err) {
         console.warn("Auto-save storage issue:", err);
-        setSaveStatus("saved");
+        setSaveStatus("error");
+        showNotice("Auto-save failed: browser storage quota exceeded. Try using smaller logo images.", "error");
       }
     }, 850);
     return () => clearTimeout(timer);
-  }, [profile, schoolNameError, schoolIdError]);
+  }, [profile, schoolNameError, schoolIdError, emailError, websiteError]);
 
   const formatSavedTime = (date) => {
     if (!date) return "just now";
@@ -1252,26 +1267,59 @@ export default function SchoolProfileSettings() {
       showNotice(schoolIdError, "error");
       return;
     }
+    if (emailError) {
+      showNotice(emailError, "error");
+      return;
+    }
+    if (websiteError) {
+      showNotice(websiteError, "error");
+      return;
+    }
     if (!activeYearValidation.valid) {
       showNotice(activeYearValidation.error, "error");
       return;
     }
 
+    const compressLogoFields = async (obj) => {
+      if (!obj || typeof obj !== "object") return obj;
+      const copy = { ...obj };
+      const fields = [
+        ["depedLogoUrl", 140, 0.8],
+        ["depedSealUrl", 140, 0.8],
+        ["depedWordmarkUrl", 220, 0.8],
+        ["schoolLogoUrl", 160, 0.82],
+        ["bagongPilipinasLogoUrl", 140, 0.8],
+      ];
+      for (const [key, maxDim, quality] of fields) {
+        if (copy[key] && typeof copy[key] === "string" && copy[key].startsWith("data:") && copy[key].length > 25000) {
+          copy[key] = await compressImageToDataUrl(copy[key], maxDim, quality);
+        }
+      }
+      return copy;
+    };
+
+    const stripDataUrisFromBranding = (obj) => {
+      if (!obj || typeof obj !== "object") return obj;
+      const copy = { ...obj };
+      ["depedLogoUrl", "depedSealUrl", "depedWordmarkUrl", "schoolLogoUrl", "bagongPilipinasLogoUrl"].forEach((key) => {
+        if (typeof copy[key] === "string" && copy[key].startsWith("data:")) {
+          copy[key] = key === "schoolLogoUrl" ? "/diadi-nhs-logo.png?v=1980" : "";
+        }
+      });
+      return copy;
+    };
+
     try {
-      let profileToSave = {
+      let profileToSave = await compressLogoFields({
         ...profile,
         academicYear: activeYearValidation.normalized,
-      };
+      });
 
-      // Ensure any large data URIs are compressed down to small thumbnails to conserve storage quota
-      if (profileToSave.depedLogoUrl && profileToSave.depedLogoUrl.startsWith("data:") && profileToSave.depedLogoUrl.length > 25000) {
-        profileToSave.depedLogoUrl = await compressImageToDataUrl(profileToSave.depedLogoUrl, 140, 0.8);
-      }
-      if (profileToSave.schoolLogoUrl && profileToSave.schoolLogoUrl.startsWith("data:") && profileToSave.schoolLogoUrl.length > 25000) {
-        profileToSave.schoolLogoUrl = await compressImageToDataUrl(profileToSave.schoolLogoUrl, 140, 0.8);
-      }
-      if (profileToSave.bagongPilipinasLogoUrl && profileToSave.bagongPilipinasLogoUrl.startsWith("data:") && profileToSave.bagongPilipinasLogoUrl.length > 25000) {
-        profileToSave.bagongPilipinasLogoUrl = await compressImageToDataUrl(profileToSave.bagongPilipinasLogoUrl, 140, 0.8);
+      if (profileToSave.brandingByLevel) {
+        profileToSave.brandingByLevel = {
+          jhs: await compressLogoFields(profileToSave.brandingByLevel.jhs),
+          shs: await compressLogoFields(profileToSave.brandingByLevel.shs),
+        };
       }
 
       setProfile(profileToSave);
@@ -1279,18 +1327,21 @@ export default function SchoolProfileSettings() {
       try {
         window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profileToSave));
       } catch (storageErr) {
-        // Quota recovery: if quota is exceeded, strip data URLs and fall back to vector seals to protect metadata
+        // Quota recovery: if quota is exceeded, strip data URLs across top-level and per-level branding
         if (storageErr.name === "QuotaExceededError" || storageErr.code === 22) {
           console.warn("Storage quota exceeded. Stripping large logo data to protect core profile settings.");
-          const lightweightProfile = {
-            ...profileToSave,
-            depedLogoUrl: profileToSave.depedLogoUrl?.startsWith("data:") ? "" : profileToSave.depedLogoUrl,
-            schoolLogoUrl: profileToSave.schoolLogoUrl?.startsWith("data:") ? "" : profileToSave.schoolLogoUrl,
-            bagongPilipinasLogoUrl: profileToSave.bagongPilipinasLogoUrl?.startsWith("data:") ? "" : profileToSave.bagongPilipinasLogoUrl,
-          };
+          const lightweightProfile = stripDataUrisFromBranding(profileToSave);
+          if (lightweightProfile.brandingByLevel) {
+            lightweightProfile.brandingByLevel = {
+              jhs: stripDataUrisFromBranding(lightweightProfile.brandingByLevel.jhs),
+              shs: stripDataUrisFromBranding(lightweightProfile.brandingByLevel.shs),
+            };
+          }
           window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(lightweightProfile));
           setProfile(lightweightProfile);
-          showNotice("Saved! Note: Image was large for browser storage; vector seals or web URLs are active.", "warning");
+          setSaveStatus("saved");
+          setLastSavedTime(new Date());
+          showNotice("Saved! Large custom logo images were reset to official defaults to stay within browser storage limits.", "warning");
           if (typeof window !== "undefined") {
             window.dispatchEvent(new Event("turotugma:profile-updated"));
           }
@@ -1299,12 +1350,19 @@ export default function SchoolProfileSettings() {
         throw storageErr;
       }
 
+      setSaveStatus("saved");
+      setLastSavedTime(new Date());
       if (typeof window !== "undefined") {
         window.dispatchEvent(new Event("turotugma:profile-updated"));
       }
-      showNotice(`School Profile & S.Y. ${profileToSave.academicYear} saved successfully.`, "success");
+      if (hasBlankSignatory) {
+        showNotice(`Saved! Warning: One or more ${signatoryLevel.toUpperCase()} signatory names are currently blank.`, "warning");
+      } else {
+        showNotice(`DNHS Profile & S.Y. ${profileToSave.academicYear} synced successfully.`, "success");
+      }
     } catch (err) {
       console.error("Save profile error:", err);
+      setSaveStatus("error");
       showNotice("Failed to save school profile: " + (err.message || "Storage error"), "error");
     }
   };
@@ -1333,6 +1391,19 @@ export default function SchoolProfileSettings() {
 
   const handleExecuteReuse = () => {
     if (!reuseModalYear) return;
+    const hasSelectedCategory = Boolean(
+      reuseOptions.sections ||
+      reuseOptions.themes ||
+      reuseOptions.subjects ||
+      reuseOptions.faculty ||
+      reuseOptions.configs ||
+      reuseOptions.schedules
+    );
+    if (!hasSelectedCategory) {
+      showNotice("Please select at least one archive category to import.", "warning");
+      return;
+    }
+
     try {
       let secCount = 0;
       let thmCount = 0;
@@ -1359,12 +1430,22 @@ export default function SchoolProfileSettings() {
       if (reuseOptions.configs) {
         const res = reuseConfigurationsFromYear(reuseModalYear, reuseTargetLevel);
         cfgSuccess = res.success;
+        if (cfgSuccess) {
+          setConfigs(getInitialConfigs());
+        }
       }
       let schedCount = 0;
       if (reuseOptions.schedules) {
         const res = reusePublishedSchedulesFromYear(reuseModalYear, reuseTargetLevel);
         schedCount = res.count || 0;
       }
+
+      const jhsAncTotal = reuseModalYear.jhs?.ancillarySummary?.totalRolesCount || 0;
+      const shsAncTotal = reuseModalYear.shs?.ancillarySummary?.totalRolesCount || 0;
+      const importedAncillariesCount =
+        reuseOptions.faculty && reuseOptions.ancillaries
+          ? (reuseTargetLevel === "jhs" ? jhsAncTotal : reuseTargetLevel === "shs" ? shsAncTotal : jhsAncTotal + shsAncTotal)
+          : 0;
 
       // Record in audit log
       const rawAudit = window.localStorage.getItem(ROLLOVER_AUDIT_KEY);
@@ -1378,7 +1459,7 @@ export default function SchoolProfileSettings() {
         importedThemes: thmCount,
         importedSubjects: subCount,
         importedFaculty: facCount,
-        importedAncillaries: reuseOptions.ancillaries ? (reuseModalYear.totalAncillaries || 0) : 0,
+        importedAncillaries: importedAncillariesCount,
         configurationsUpdated: cfgSuccess,
         importedSchedules: schedCount,
         action: `Selective data reuse from S.Y. ${reuseModalYear.academicYear} (${reuseTargetLevel.toUpperCase()})`,
@@ -1397,6 +1478,7 @@ export default function SchoolProfileSettings() {
         `Successfully reused ${summaryParts.join(", ") || "data"} from S.Y. ${reuseModalYear.academicYear} into active school year!`,
         "success"
       );
+      setLiveDataVersion((v) => v + 1);
       setReuseModalYear(null);
     } catch (err) {
       showNotice("Failed to reuse data: " + err.message, "error");
@@ -1441,24 +1523,29 @@ export default function SchoolProfileSettings() {
       currentYearLabel,
       nextYearLabel: cleanNextYear,
       mode: newYearMode,
+      offeredLevels: profile.offeredLevels || "both",
+      schoolName: profile.schoolName || "Diadi National High School",
       keepOptions: newYearKeepOptions,
     });
     if (res.success) {
       setHistoricalYears(res.updatedArchives || getHistoricalSchoolYears());
+      const defaultInitialTerm = "Term 1";
       const nextProfile = {
         ...profile,
         academicYear: cleanNextYear,
-        activeTerm: "Term 1",
-        shsActiveTerm: "Term 1",
-        jhsTerm: "Term 1",
+        activeTerm: defaultInitialTerm,
+        shsActiveTerm: defaultInitialTerm,
+        jhsTerm: defaultInitialTerm,
       };
       setProfile(nextProfile);
       setAcademicYearInput(cleanNextYear);
+      setConfigs(getInitialConfigs());
       try {
         window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(nextProfile));
         window.dispatchEvent(new Event("turotugma:profile-updated"));
-      } catch (e) {}
+      } catch (e) { }
       setNewYearModalOpen(false);
+      setLiveDataVersion((v) => v + 1);
       showNotice(
         `Archived S.Y. ${currentYearLabel} into Historical Archives and initialized S.Y. ${cleanNextYear} (${res.modeLabel})!`,
         "success"
@@ -1470,10 +1557,18 @@ export default function SchoolProfileSettings() {
 
   const handleFullRollover = (yearObj) => {
     if (!yearObj) return;
-    const res = executeFullRolloverFromYear(yearObj, profile.academicYear || "2026-2027");
+    const effectiveLevel =
+      profile.offeredLevels === "jhs_only"
+        ? "jhs"
+        : profile.offeredLevels === "shs_only"
+          ? "shs"
+          : reuseTargetLevel;
+    const res = executeFullRolloverFromYear(yearObj, profile.academicYear || "2026-2027", effectiveLevel);
     if (res.success) {
+      setConfigs(getInitialConfigs());
+      setLiveDataVersion((v) => v + 1);
       showNotice(
-        `Full rollover completed! Reused ${res.importedSections} sections, ${res.importedFaculty} faculty members, and bell schedules from S.Y. ${yearObj.academicYear} into active S.Y. ${profile.academicYear}.`,
+        `Full rollover (${effectiveLevel.toUpperCase()}) completed! Reused ${res.importedSections} sections, ${res.importedFaculty} faculty members, and bell schedules from S.Y. ${yearObj.academicYear} into active S.Y. ${profile.academicYear}.`,
         "success"
       );
     } else {
@@ -1481,18 +1576,565 @@ export default function SchoolProfileSettings() {
     }
   };
 
-  const handleSaveConfig = () => {
-    try {
-      window.localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(configs));
-      window.dispatchEvent(new Event("turotugma:config-updated"));
-      showNotice(`${activeLevel.toUpperCase()} Scheduling Configuration updated successfully.`, "success");
-    } catch (err) {
-      showNotice("Failed to save configuration: " + err.message, "error");
+  const handleSnapshotCurrentYear = () => {
+    const curCheck = validateAcademicYearLabel(academicYearInput);
+    const safeYear = curCheck.valid ? curCheck.normalized : (profile.academicYear || "2026-2027");
+    const res = snapshotCurrentSchoolYear({
+      academicYear: safeYear,
+      offeredLevels: profile.offeredLevels || "both",
+      schoolName: profile.schoolName || "Diadi National High School",
+      profileOverride: { ...profile, academicYear: safeYear },
+      configsOverride: configs,
+    });
+    if (res.success) {
+      setHistoricalYears(res.updatedArchives || getHistoricalSchoolYears());
+      showNotice(
+        `Saved complete operational snapshot of S.Y. ${safeYear} into Historical Archives.`,
+        "success"
+      );
+    } else {
+      showNotice("Could not save school year snapshot: " + (res.error || "Unknown error"), "error");
     }
+  };
+
+  const handleInspectLiveActiveYear = () => {
+    const curCheck = validateAcademicYearLabel(academicYearInput);
+    const safeYear = curCheck.valid ? curCheck.normalized : (profile.academicYear || "2026-2027");
+    const liveSnap = buildLiveSchoolYearSnapshot({
+      academicYear: safeYear,
+      offeredLevels: profile.offeredLevels || "both",
+      schoolName: profile.schoolName || "Diadi National High School",
+      profileOverride: { ...profile, academicYear: safeYear },
+      configsOverride: configs,
+    });
+    setInspectingYear({
+      ...liveSnap,
+      status: "Current Active Year",
+      isLiveActivePreview: true,
+    });
+    setInspectLevel(profile.offeredLevels === "shs_only" ? "shs" : "jhs");
+    setInspectSubTab("overview");
+    setInspectScheduleSectionId("");
+    setInspectScheduleTeacherId("");
+  };
+
+  const openArchiveAction = async (hYear, mode) => {
+    if (!hYear) return;
+    const yId = hYear.yearId || hYear.academicYear;
+    let fullYear = hYear;
+    if (hYear._isSummaryOnly) {
+      setLoadingArchiveYearId(yId);
+      const res = await loadFullHistoricalYear(hYear);
+      setLoadingArchiveYearId(null);
+      if (!res?.success || !res.data) {
+        showNotice(res?.error || `Could not load full archive for S.Y. ${yId}.`, "error");
+        return;
+      }
+      fullYear = res.data;
+    }
+
+    if (mode === "inspect") {
+      setInspectingYear(fullYear);
+      setInspectLevel(profile.offeredLevels === "shs_only" ? "shs" : "jhs");
+      setInspectSubTab("overview");
+      setInspectScheduleSectionId("");
+      setInspectScheduleTeacherId("");
+    } else if (mode === "reuse") {
+      setReuseModalYear(fullYear);
+      setReuseTargetLevel(
+        profile.offeredLevels === "jhs_only"
+          ? "jhs"
+          : profile.offeredLevels === "shs_only"
+            ? "shs"
+            : "both"
+      );
+      setReuseOptions({
+        sections: true,
+        themes: true,
+        subjects: true,
+        faculty: true,
+        ancillaries: true,
+        configs: true,
+        schedules: true,
+      });
+    } else if (mode === "export") {
+      try {
+        const blob = new Blob([JSON.stringify(fullYear, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `TuroTugma_Archive_${fullYear.academicYear || fullYear.yearId}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showNotice(`Exported archive snapshot for S.Y. ${fullYear.academicYear || fullYear.yearId}.`, "success");
+      } catch (err) {
+        showNotice("Could not export archive JSON.", "error");
+      }
+    }
+  };
+
+  const handleExportFullBackup = async () => {
+    try {
+      const payload = (await createFullSystemBackupPayloadAsync()) || createFullSystemBackupPayload();
+      if (!payload) {
+        showNotice("Unable to export full system backup.", "error");
+        return;
+      }
+      const safeYear = String(payload.summary?.academicYear || profile.academicYear || "2026-2027").replace(/[^0-9-]/g, "");
+      const ymd = new Date().toISOString().slice(0, 10);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `TuroTugma_FullBackup_SY${safeYear}_${ymd}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showNotice(`Downloaded full system backup (${payload.summary?.archivedYearsCount || 0} archived years + active S.Y. ${safeYear}).`, "success");
+    } catch (err) {
+      showNotice("Failed to export backup JSON.", "error");
+    }
+  };
+
+  const handleBackupFileSelected = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBackupImportError("");
+    setBackupImportPreview(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = parseBackupJsonText(reader.result);
+      if (res.valid) {
+        setBackupImportPreview(res);
+      } else {
+        setBackupImportError(res.error || "Invalid backup file.");
+      }
+    };
+    reader.onerror = () => {
+      setBackupImportError("Failed to read uploaded file.");
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  };
+
+  const handleConfirmRestoreBackup = () => {
+    if (!backupImportPreview?.valid) return;
+    const res = restoreBackupPayload(backupImportPreview);
+    if (res.success) {
+      setHistoricalYears(res.updatedArchives || getHistoricalSchoolYears());
+      if (res.backupType === "full_system") {
+        const refreshedProfile = getInitialProfile();
+        setProfile(refreshedProfile);
+        setConfigs(getInitialConfigs());
+        const yr = validateAcademicYearLabel(refreshedProfile.academicYear);
+        if (yr.valid) setAcademicYearInput(yr.normalized);
+        showNotice("Full system backup restored and queued for XAMPP LAN sync.", "success");
+      } else {
+        showNotice(`Imported archive snapshot for S.Y. ${res.importedYear?.academicYear || ""} into Historical Archives.`, "success");
+      }
+      setLiveDataVersion((v) => v + 1);
+      setBackupImportPreview(null);
+      setBackupImportError("");
+    } else {
+      showNotice("Restore failed: " + (res.error || "Unknown error"), "error");
+    }
+  };
+
+  const handleDeleteArchive = (yearId) => {
+    const res = deleteHistoricalSchoolYear(yearId);
+    if (res.success) {
+      setHistoricalYears(res.updatedArchives);
+      setDeletingArchiveId(null);
+      showNotice(`Removed S.Y. ${yearId} from Historical Archives.`, "success");
+    } else {
+      showNotice("Failed to remove archive entry.", "error");
+    }
+  };
+
+  const escapePrintHtml = (str) =>
+    String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  const openA4PrintWindow = (docTitle = "Class Schedule", sheetsHtml = "") => {
+    if (typeof window === "undefined" || !sheetsHtml) return;
+    const win = window.open("", "_blank", "width=1180,height=820");
+    if (!win) {
+      showNotice("Pop-up blocked. Please allow pop-ups to print or save A4 PDF.", "warning");
+      return;
+    }
+    const safeTitle = escapePrintHtml(docTitle);
+    win.document.open();
+    win.document.write(`<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${safeTitle}</title>
+  <style>
+    @page { size: A4 landscape; margin: 5mm 6mm; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    html, body { margin: 0; padding: 0; background: #ffffff; color: #000000; font-family: Arial, sans-serif; }
+    .a4-sheet {
+      width: 285mm;
+      min-height: 196mm;
+      margin: 0 auto;
+      padding: 3.5mm 4.5mm;
+      border: 1.2px solid #000000;
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      page-break-after: always;
+      break-after: page;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .a4-sheet:last-child {
+      page-break-after: auto;
+      break-after: auto;
+    }
+    @media screen {
+      body { background: #e2e8f0; padding: 12px; }
+      .a4-sheet { margin: 0 auto 14px; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.14); }
+    }
+    .masthead { text-align: center; margin-bottom: 4px; }
+    .deped-seal { display: flex; justify-content: center; margin-bottom: 2px; }
+    .deped-seal svg, .deped-seal img { width: 32px !important; height: 32px !important; }
+    .rep { font-family: 'Old English Text MT', 'UnifrakturMaguntia', 'Cloister Black', 'Times New Roman', serif; font-size: 9.5px; font-weight: 700; line-height: 1.1; }
+    .dept { font-family: 'Old English Text MT', 'UnifrakturMaguntia', 'Cloister Black', 'Times New Roman', serif; font-size: 12.5px; font-weight: 800; line-height: 1.1; }
+    .meta-line { font-size: 8.5px; font-weight: 600; line-height: 1.15; }
+    .school-line { font-size: 10.5px; font-weight: 800; text-transform: uppercase; margin-top: 1px; line-height: 1.15; }
+    .prog-title { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; margin-top: 3px; line-height: 1.15; }
+    .sy-line { font-size: 9px; font-weight: 700; line-height: 1.15; }
+    .info-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-top: 4px;
+      padding-top: 3px;
+      border-top: 1px solid #94a3b8;
+      font-size: 9.5px;
+      font-weight: 700;
+    }
+    .grid-table { width: 100%; border-collapse: collapse; border: 1.5px solid #000000; }
+    .grid-table th {
+      border: 1px solid #000000;
+      padding: 3.5px 4px;
+      text-align: center;
+      font-weight: 800;
+      font-size: 9.5px;
+      background: #8fb6e5;
+      color: #000000;
+      text-transform: uppercase;
+    }
+    .grid-table th.sub-th { font-size: 8px; padding: 2.5px 4px; }
+    .grid-table td {
+      border: 1px solid #000000;
+      padding: 3px 4px;
+      text-align: center;
+      vertical-align: middle;
+      background: #ffffff;
+    }
+    .grid-table td.time-cell {
+      background: #f8fafc;
+      font-weight: 700;
+      font-size: 8px;
+      white-space: nowrap;
+      line-height: 1.1;
+    }
+    .grid-table td.break-cell {
+      background: #f5b301;
+      color: #000000;
+      font-weight: 800;
+      font-size: 8.5px;
+      padding: 2.5px 4px;
+      letter-spacing: 0.7px;
+      text-transform: uppercase;
+    }
+    .subj { font-weight: 800; font-size: 9px; color: #000000; text-transform: uppercase; line-height: 1.1; }
+    .subline { font-size: 7.8px; font-weight: 600; color: #222222; text-transform: uppercase; line-height: 1.08; margin-top: 1px; }
+    .breakout { font-size: 7.2px; font-weight: 600; color: #222222; text-transform: uppercase; line-height: 1.05; margin-top: 1px; }
+    .sig-wrap { margin-top: 6px; padding-top: 5px; border-top: 1px solid #94a3b8; font-size: 8.5px; }
+    .sig-row-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 5px; }
+    .sig-prep-grid { display: grid; gap: 6px; text-align: center; }
+    .sig-conformed { width: 190px; flex-shrink: 0; text-align: center; }
+    .sig-row-mid { display: flex; justify-content: space-around; align-items: flex-start; gap: 20px; margin-top: 4px; }
+    .sig-box { min-width: 190px; text-align: center; }
+    .sig-head { font-weight: 700; color: #111111; margin-bottom: 3px; font-size: 8.5px; }
+    .sig-name { font-weight: 800; text-transform: uppercase; text-decoration: underline; font-size: 8.5px; line-height: 1.1; }
+    .sig-title { font-size: 7.5px; font-weight: 600; color: #222222; margin-top: 1px; line-height: 1.08; }
+    .footer-bar {
+      margin-top: 5px;
+      padding-top: 4px;
+      border-top: 1.2px solid #000000;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 8px;
+      color: #334155;
+    }
+    .footer-bar svg, .footer-bar img { width: 22px !important; height: 22px !important; }
+  </style>
+</head>
+<body>
+  ${sheetsHtml}
+  <script>
+    (function () {
+      var sheets = document.querySelectorAll('.a4-sheet');
+      var maxPx = 738;
+      for (var i = 0; i < sheets.length; i++) {
+        var s = sheets[i];
+        var h = s.scrollHeight;
+        if (h > maxPx) {
+          s.style.zoom = (732 / h).toFixed(4);
+        }
+      }
+      setTimeout(function () { window.print(); }, 250);
+    })();
+  </script>
+</body>
+</html>`);
+    win.document.close();
+    win.focus();
+  };
+
+  const buildArchivedA4SheetHtml = ({
+    isTeacher,
+    metaLeftHtml,
+    metaRightHtml,
+    academicYear,
+    inspectLevel,
+    schoolProfile,
+    displayDays,
+    hasShortenedColumn,
+    periodNums,
+    regInstr,
+    shortInstr,
+    regBreaks,
+    regBreakById,
+    shortBreakById,
+    gridLookup,
+    depedSealSvg = "",
+    schoolSealSvg = "",
+  }) => {
+    const sp = schoolProfile || {};
+    const lvlSig = sp.signatoriesByLevel?.[inspectLevel] || sp.signatories || {};
+    const prepList = Array.isArray(lvlSig.preparedBy) ? lvlSig.preparedBy : [];
+    const prepCols = Math.max(1, prepList.length);
+    const fmtTime = (item, fallback) =>
+      !item ? fallback : item.start12 && item.end12 ? `${item.start12} – ${item.end12}` : item.time || fallback;
+
+    const morningAfter = regBreaks.morning?.enabled !== false ? Number(regBreaks.morning?.afterPeriod || 2) : -1;
+    const lunchAfter = regBreaks.lunch?.enabled !== false ? Number(regBreaks.lunch?.afterPeriod || 4) : -1;
+    const afternoonAfter = regBreaks.afternoon?.enabled ? Number(regBreaks.afternoon?.afterPeriod || 6) : -1;
+
+    const renderBreakRow = (bKey, labelText, fallbackReg, fallbackShort) => `
+      <tr>
+        <td class="time-cell">${escapePrintHtml(fmtTime(regBreakById.get(bKey), fallbackReg))}</td>
+        ${hasShortenedColumn ? `<td class="time-cell">${escapePrintHtml(fmtTime(shortBreakById.get(bKey), fallbackShort))}</td>` : ""}
+        <td class="break-cell" colspan="${displayDays.length}">${escapePrintHtml(labelText)}</td>
+      </tr>
+    `;
+
+    const periodRowsHtml = periodNums
+      .map((pNum) => {
+        const rSlot = regInstr.find((s) => Number(s.period) === pNum);
+        const sSlot = shortInstr.find((s) => Number(s.period) === pNum);
+        const dayCells = displayDays
+          .map((dayName) => {
+            const entry = gridLookup[`${dayName}-${pNum}`];
+            if (!entry) return `<td><span style="color:#94a3b8;">—</span></td>`;
+            const subHtml = entry.breakouts
+              ? `<div class="breakout">${entry.breakouts
+                  .map((b) => `<div><strong>${escapePrintHtml(b.stream)}:</strong> ${escapePrintHtml(b.teacher)}</div>`)
+                  .join("")}</div>`
+              : `<div class="subline">${escapePrintHtml(entry.subline)}</div>`;
+            return `<td><div class="subj">${escapePrintHtml(entry.subject)}</div>${subHtml}</td>`;
+          })
+          .join("");
+
+        let rows = `
+          <tr>
+            <td class="time-cell">${escapePrintHtml(fmtTime(rSlot, `Period ${pNum}`))}</td>
+            ${hasShortenedColumn ? `<td class="time-cell">${escapePrintHtml(sSlot ? fmtTime(sSlot, "—") : "—")}</td>` : ""}
+            ${dayCells}
+          </tr>
+        `;
+        if (pNum === morningAfter) rows += renderBreakRow("break-morning", "RECESS / MORNING BREAK", "9:30 – 9:50", "9:00 – 9:15");
+        if (pNum === lunchAfter) rows += renderBreakRow("break-lunch", "LUNCH BREAK", "11:50 – 12:50", "10:45 – 11:35");
+        if (pNum === afternoonAfter) rows += renderBreakRow("break-afternoon", "AFTERNOON BREAK", "2:50 – 3:00", "—");
+        return rows;
+      })
+      .join("");
+
+    const prepHtml =
+      prepList.length > 0
+        ? prepList
+            .map(
+              (p) =>
+                `<div><div class="sig-name">${escapePrintHtml(p?.name || "COORDINATOR")}</div><div class="sig-title">${escapePrintHtml(p?.title || "")}</div></div>`
+            )
+            .join("")
+        : `<div><div class="sig-name">—</div></div>`;
+
+    return `
+      <div class="a4-sheet">
+        <div>
+          <div class="masthead">
+            ${depedSealSvg ? `<div class="deped-seal">${depedSealSvg}</div>` : ""}
+            <div class="rep">Republic of the Philippines</div>
+            <div class="dept">Department of Education</div>
+            ${inspectLevel !== "shs" ? `<div class="meta-line">${escapePrintHtml(sp.region || "Region II (Cagayan Valley)")}</div>` : ""}
+            <div class="meta-line">${escapePrintHtml(sp.division || "Division of Nueva Vizcaya")}${sp.district ? ` • ${escapePrintHtml(sp.district)}` : ""}</div>
+            <div class="school-line">${escapePrintHtml(sp.schoolName || "DIADI NATIONAL HIGH SCHOOL")}</div>
+            <div class="prog-title">${isTeacher ? "TEACHER CLASS PROGRAM" : "CLASSROOM PROGRAM"}</div>
+            <div class="sy-line">S.Y. ${escapePrintHtml(academicYear)}</div>
+            <div class="info-bar">
+              <span>${metaLeftHtml}</span>
+              <span>${metaRightHtml}</span>
+            </div>
+          </div>
+
+          <table class="grid-table">
+            <thead>
+              <tr>
+                <th colspan="${hasShortenedColumn ? 2 : 1}">TIME</th>
+                ${displayDays.map((d) => `<th rowspan="2">${escapePrintHtml(d)}</th>`).join("")}
+              </tr>
+              <tr>
+                <th class="sub-th">REGULAR</th>
+                ${hasShortenedColumn ? `<th class="sub-th">SHORTENED</th>` : ""}
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="time-cell">7:00 – 7:30</td>
+                ${hasShortenedColumn ? `<td class="time-cell">7:00 – 7:30</td>` : ""}
+                <td class="break-cell" colspan="${displayDays.length}">FLAG RAISING CEREMONY (MONDAY)</td>
+              </tr>
+              ${periodRowsHtml}
+              <tr>
+                <td class="time-cell">END</td>
+                ${hasShortenedColumn ? `<td class="time-cell">END</td>` : ""}
+                <td class="break-cell" colspan="${displayDays.length}">ROOM MAINTENANCE &amp; ZONE IMPROVEMENT</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div>
+          <div class="sig-wrap">
+            <div class="sig-row-top">
+              <div style="flex:1;">
+                <div class="sig-head" style="text-align:left;">Prepared by:</div>
+                <div class="sig-prep-grid" style="grid-template-columns:repeat(${prepCols}, 1fr);">${prepHtml}</div>
+              </div>
+              <div class="sig-conformed">
+                <div class="sig-head" style="text-align:left;">Conformed:</div>
+                <div class="sig-name">${escapePrintHtml(lvlSig.conformed?.name || "—")}</div>
+                <div class="sig-title">${escapePrintHtml(lvlSig.conformed?.title || "")}</div>
+              </div>
+            </div>
+            <div class="sig-row-mid">
+              <div class="sig-box">
+                <div class="sig-head">Recommending Approval:</div>
+                <div class="sig-name">${escapePrintHtml(lvlSig.recommendingApproval?.name || sp.schoolHeadName || "—")}</div>
+                <div class="sig-title">${escapePrintHtml(lvlSig.recommendingApproval?.title || sp.schoolHeadTitle || "")}</div>
+              </div>
+              <div class="sig-box">
+                <div class="sig-head">Approved:</div>
+                <div class="sig-name">${escapePrintHtml(lvlSig.approved?.name || "—")}</div>
+                <div class="sig-title">${escapePrintHtml(lvlSig.approved?.title || "")}</div>
+              </div>
+            </div>
+          </div>
+          <div class="footer-bar">
+            <span>${escapePrintHtml(sp.address || "Poblacion, Diadi, Nueva Vizcaya")}${sp.email ? ` • ${escapePrintHtml(sp.email)}` : ""}</span>
+            ${schoolSealSvg ? `<span>${schoolSealSvg}</span>` : ""}
+          </div>
+        </div>
+      </div>
+    `;
   };
 
   const currentLevelConfig = mergeLevelConfig(configs[activeLevel], DEFAULT_CONFIGS[activeLevel] || DEFAULT_LEVEL_CONFIG);
   const activeSessionConfig = currentLevelConfig.sessions[activeSession] || DEFAULT_SESSION_CONFIG;
+
+  const operatingHoursError = useMemo(() => {
+    const startMins = parseTimeStrToMins(currentLevelConfig.schoolStartTime, 450);
+    const endMins = parseTimeStrToMins(currentLevelConfig.schoolEndTime, 1020);
+    if (startMins >= endMins) {
+      return "Invalid operating hours: Daily Start Time must be earlier than Daily End Time.";
+    }
+    return null;
+  }, [currentLevelConfig.schoolStartTime, currentLevelConfig.schoolEndTime]);
+
+  const durationError = useMemo(() => {
+    const pDur = Number(activeSessionConfig.duration);
+    if (!Number.isFinite(pDur) || pDur < 20 || pDur > 120) {
+      return "Period Duration must be between 20 and 120 minutes.";
+    }
+    const brks = activeSessionConfig.breaks || {};
+    for (const [label, brk] of [
+      ["Morning Recess", brks.morning],
+      ["Lunch Break", brks.lunch],
+      ["Afternoon Break", brks.afternoon],
+    ]) {
+      if (brk?.enabled) {
+        const bDur = Number(brk.duration);
+        if (!Number.isFinite(bDur) || bDur < 5 || bDur > 90) {
+          return `${label} duration must be between 5 and 90 minutes.`;
+        }
+      }
+    }
+    return null;
+  }, [activeSessionConfig]);
+
+  const periodCountError = useMemo(() => {
+    const raw = activeSessionConfig.manualPeriodCount;
+    const pCnt = Number(raw);
+    if (raw === "" || !Number.isFinite(pCnt) || pCnt < 1 || pCnt > 10) {
+      return "Periods Per Day must be between 1 and 10.";
+    }
+    return null;
+  }, [activeSessionConfig.manualPeriodCount]);
+
+  const handleSaveConfig = () => {
+    if (operatingHoursError) {
+      showNotice(operatingHoursError, "error");
+      return;
+    }
+    if (durationError) {
+      showNotice(durationError, "error");
+      return;
+    }
+    if (periodCountError) {
+      showNotice(periodCountError, "error");
+      return;
+    }
+    try {
+      window.localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(configs));
+      window.dispatchEvent(new Event("turotugma:config-updated"));
+      setSaveStatus("saved");
+      setLastSavedTime(new Date());
+      showNotice(`${activeLevel.toUpperCase()} Scheduling Configuration synced successfully.`, "success");
+    } catch (err) {
+      setSaveStatus("error");
+      showNotice("Failed to save configuration: " + err.message, "error");
+    }
+  };
+
+  const handleResetConfigToDefaults = () => {
+    const defaultCfg = mergeLevelConfig(DEFAULT_CONFIGS[activeLevel], DEFAULT_LEVEL_CONFIG);
+    updateCurrentConfig(() => defaultCfg);
+    showNotice(`Reset ${activeLevel.toUpperCase()} bell schedule and breaks to DepEd defaults.`, "info");
+  };
 
   const updateCurrentConfig = (updater) => {
     setConfigs((prev) => {
@@ -1505,8 +2147,12 @@ export default function SchoolProfileSettings() {
         window.localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(nextConfigs));
         window.dispatchEvent(new Event("turotugma:config-updated"));
         window.dispatchEvent(new CustomEvent("turotugma_schedule_configurations_updated", { detail: nextConfigs }));
+        setSaveStatus("saved");
+        setLastSavedTime(new Date());
       } catch (err) {
         console.warn("Could not auto-save config:", err);
+        setSaveStatus("error");
+        showNotice("Auto-save failed for scheduling configuration: browser storage may be full.", "error");
       }
       return nextConfigs;
     });
@@ -1522,15 +2168,146 @@ export default function SchoolProfileSettings() {
     }));
   };
 
+  const subjectBellAudit = useMemo(() => {
+    const bellInfo = extractBellInfoFromLevelConfig(currentLevelConfig, activeLevel);
+    const levelSource =
+      Array.isArray(liveSubjects) && liveSubjects.length > 0 ? liveSubjects : DEFAULT_MATATAG_SUBJECTS;
+    return auditSubjectsCatalogAgainstBell(levelSource, bellInfo, activeLevel);
+  }, [liveSubjects, activeLevel, currentLevelConfig]);
+
+  const handleSyncSubjectsToBellDuration = (syncMode = "both") => {
+    if (typeof window === "undefined") return;
+    try {
+      const resolvedMode =
+        syncMode === true ? "both" : syncMode === false ? "shortfalls" : syncMode || "both";
+      const bellInfo = extractBellInfoFromLevelConfig(currentLevelConfig, activeLevel);
+      const raw = window.localStorage.getItem("turotugma_subjects");
+      const parsed = raw ? JSON.parse(raw) : null;
+      const baseList = Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_MATATAG_SUBJECTS;
+
+      const { updatedSubjects, updatedCount, bumpedCount, optimizedCount } = syncSubjectsArrayToBell(
+        baseList,
+        bellInfo,
+        activeLevel,
+        resolvedMode
+      );
+
+      window.localStorage.setItem("turotugma_subjects", JSON.stringify(updatedSubjects));
+      window.dispatchEvent(new CustomEvent("turotugma_subjects_updated", { detail: updatedSubjects }));
+      window.dispatchEvent(new Event("turotugma:subjects-updated"));
+      setLiveSubjects(updatedSubjects);
+
+      const actionDetails = [];
+      if (bumpedCount > 0) actionDetails.push(`bumped ${bumpedCount} shortfall(s)`);
+      if (optimizedCount > 0) actionDetails.push(`optimized ${optimizedCount} over-allocated`);
+      const suffix = actionDetails.length > 0 ? ` (${actionDetails.join(", ")})` : "";
+      showNotice(
+        `Synced ${updatedCount} ${activeLevel.toUpperCase()} subject(s) to ${bellInfo.bellSummaryLabel}${suffix}.`,
+        "success"
+      );
+    } catch (err) {
+      showNotice("Could not update subjects storage: " + err.message, "error");
+    }
+  };
+
+  const handleValidatedBreakUpdate = (breakKey, updatedBreak) => {
+    const brks = activeSessionConfig.breaks || {};
+    const periodCount = Math.max(1, Math.min(10, Number(activeSessionConfig.manualPeriodCount) || 8));
+    const maxSlot = Math.max(1, periodCount - 1);
+
+    const prevBrk = brks[breakKey] || {};
+    let candidate = { ...prevBrk, ...updatedBreak };
+
+    if (candidate.enabled && periodCount <= 1) {
+      showNotice("At least 2 periods per day are required to enable a break.", "warning");
+      return;
+    }
+
+    const morningAfter = brks.morning?.enabled ? Number(brks.morning.afterPeriod) : null;
+    const lunchAfter = brks.lunch?.enabled ? Number(brks.lunch.afterPeriod) : null;
+    const afternoonAfter = brks.afternoon?.enabled ? Number(brks.afternoon.afterPeriod) : null;
+
+    if (candidate.enabled) {
+      let targetPos = Math.max(1, Math.min(maxSlot, Number(candidate.afterPeriod) || 1));
+      const isTogglingOn = !prevBrk.enabled && Boolean(candidate.enabled);
+
+      const minPos =
+        breakKey === "lunch" && morningAfter !== null
+          ? morningAfter + 1
+          : breakKey === "afternoon"
+            ? Math.max(morningAfter !== null ? morningAfter + 1 : 1, lunchAfter !== null ? lunchAfter + 1 : 1)
+            : 1;
+      const maxPos =
+        breakKey === "morning"
+          ? Math.min(
+              lunchAfter !== null ? lunchAfter - 1 : maxSlot,
+              afternoonAfter !== null ? afternoonAfter - 1 : maxSlot
+            )
+          : breakKey === "lunch" && afternoonAfter !== null
+            ? afternoonAfter - 1
+            : maxSlot;
+
+      if (minPos > maxPos) {
+        showNotice("Not enough periods to place this break in chronological order. Increase Periods Per Day first.", "error");
+        return;
+      }
+
+      if (targetPos < minPos || targetPos > maxPos) {
+        if (isTogglingOn) {
+          targetPos = Math.max(minPos, Math.min(maxPos, targetPos));
+          candidate = { ...candidate, afterPeriod: targetPos };
+        } else {
+          if (breakKey === "morning") {
+            if (lunchAfter !== null && targetPos >= lunchAfter) {
+              showNotice(`Morning Recess must take place before Lunch Break (${getOrdinalPeriodLabel(lunchAfter)}).`, "error");
+            } else {
+              showNotice(`Morning Recess must take place before Afternoon Break (${getOrdinalPeriodLabel(afternoonAfter)}).`, "error");
+            }
+          } else if (breakKey === "lunch") {
+            if (morningAfter !== null && targetPos <= morningAfter) {
+              showNotice(`Lunch Break must take place after Morning Recess (${getOrdinalPeriodLabel(morningAfter)}).`, "error");
+            } else {
+              showNotice(`Lunch Break must take place before Afternoon Break (${getOrdinalPeriodLabel(afternoonAfter)}).`, "error");
+            }
+          } else if (breakKey === "afternoon") {
+            if (lunchAfter !== null && targetPos <= lunchAfter) {
+              showNotice(`Afternoon Break must take place after Lunch Break (${getOrdinalPeriodLabel(lunchAfter)}).`, "error");
+            } else {
+              showNotice(`Afternoon Break must take place after Morning Recess (${getOrdinalPeriodLabel(morningAfter)}).`, "error");
+            }
+          }
+          return;
+        }
+      } else {
+        candidate = { ...candidate, afterPeriod: targetPos };
+      }
+    }
+
+    updateActiveSessionConfig((sCfg) => ({
+      ...sCfg,
+      breaks: {
+        ...sCfg.breaks,
+        [breakKey]: candidate,
+      },
+    }));
+  };
+
   const handleDayClick = (dayName) => {
     const currentAssignment = currentLevelConfig.dayAssignments[dayName] || "off";
     let nextAssignment = "off";
 
     if (currentAssignment === activeSession) {
+      const activeDayCount = Object.values(currentLevelConfig.dayAssignments || {}).filter(
+        (d) => d && d !== "off"
+      ).length;
+      if (activeDayCount <= 1) {
+        showNotice("At least one operating school day must remain active.", "warning");
+        return;
+      }
       // If currently assigned to active session (dark blue), clicking turns it off (unassigned)
       nextAssignment = "off";
     } else {
-      // If light blue (other session) or 'off' (unassigned), clicking assigns it to active session
+      // If teal (other session) or 'off' (unassigned), clicking assigns it to active session
       nextAssignment = activeSession;
     }
 
@@ -1549,76 +2326,77 @@ export default function SchoolProfileSettings() {
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <h1 style={{ margin: 0, color: "#1f2c6f", fontSize: 28, fontWeight: 900 }}>School Profile & Settings</h1>
-            <div
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                padding: "3px 10px",
-                borderRadius: 999,
-                background:
-                  saveStatus === "error" || !activeYearValidation.valid || schoolNameError || schoolIdError
-                    ? "#fef2f2"
-                    : saveStatus === "saving"
-                      ? "#eff6ff"
-                      : "#f0fdf4",
-                border:
-                  saveStatus === "error" || !activeYearValidation.valid || schoolNameError || schoolIdError
-                    ? "1px solid #fecaca"
-                    : saveStatus === "saving"
-                      ? "1px solid #bfdbfe"
-                      : "1px solid #bbf7d0",
-                fontSize: 11,
-                fontWeight: 700,
-                color:
-                  saveStatus === "error" || !activeYearValidation.valid || schoolNameError || schoolIdError
-                    ? "#dc2626"
-                    : saveStatus === "saving"
-                      ? "#1d4ed8"
-                      : "#166534",
-              }}
-            >
-              <span
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: "50%",
-                  background:
-                    saveStatus === "error" || !activeYearValidation.valid || schoolNameError || schoolIdError
+            {(() => {
+              const hasTabSpecificYearError =
+                (activeSubTab === "academic_years" || activeSubTab === "academic_policies" || activeSubTab === "terms" || activeSubTab === "rollover" || activeSubTab === "calendar") &&
+                !activeYearValidation.valid;
+              const hasTabSpecificSchedulingError =
+                (activeSubTab === "scheduling" || activeSubTab === "bell" || activeSubTab === "config") &&
+                Boolean(operatingHoursError || durationError || periodCountError);
+              const hasValidationError =
+                saveStatus === "error" ||
+                hasTabSpecificYearError ||
+                hasTabSpecificSchedulingError ||
+                Boolean(schoolNameError || schoolIdError || emailError || websiteError);
+              return (
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "3px 10px",
+                    borderRadius: 999,
+                    background: hasValidationError
+                      ? "#fef2f2"
+                      : saveStatus === "saving"
+                        ? "#eff6ff"
+                        : "#f0fdf4",
+                    border: hasValidationError
+                      ? "1px solid #fecaca"
+                      : saveStatus === "saving"
+                        ? "1px solid #bfdbfe"
+                        : "1px solid #bbf7d0",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    color: hasValidationError
                       ? "#dc2626"
                       : saveStatus === "saving"
-                        ? "#3b82f6"
-                        : "#22c55e",
-                  display: "inline-block",
-                }}
-              />
-              <span>
-                {saveStatus === "error" || !activeYearValidation.valid || schoolNameError || schoolIdError
-                  ? "Validation Error — Fix highlighted input"
-                  : saveStatus === "saving"
-                    ? "Saving..."
-                    : `Auto-saved (${formatSavedTime(lastSavedTime)})`}
-              </span>
-            </div>
-            <div
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                padding: "3px 10px",
-                borderRadius: 999,
-                background: completeness.score >= 85 ? "#f0fdf4" : "#fefce8",
-                border: completeness.score >= 85 ? "1px solid #bbf7d0" : "1px solid #fef08a",
-                fontSize: 11,
-                fontWeight: 800,
-                color: completeness.score >= 85 ? "#15803d" : "#a16207",
-              }}
-            >
-              <span>{completeness.score}% Profile Completeness</span>
-            </div>
+                        ? "#1d4ed8"
+                        : "#166534",
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: "50%",
+                      background: hasValidationError
+                        ? "#dc2626"
+                        : saveStatus === "saving"
+                          ? "#3b82f6"
+                          : "#22c55e",
+                      display: "inline-block",
+                    }}
+                  />
+                  <span>
+                    {hasValidationError
+                      ? "Validation Error — Fix highlighted input"
+                      : saveStatus === "saving"
+                        ? "Saving..."
+                        : `Auto-saved (${formatSavedTime(lastSavedTime)})`}
+                  </span>
+                </div>
+              );
+            })()}
           </div>
           <p style={{ margin: "6px 0 0", color: "#5b6787", fontSize: 13.5 }}>
-            Manage official school identity, level-specific headers and signatories (JHS & SHS), and scheduling configurations.
+            Manage Diadi National High School letterhead, signatories (
+            {profile.offeredLevels === "jhs_only"
+              ? "JHS Only"
+              : profile.offeredLevels === "shs_only"
+                ? "SHS Only"
+                : "JHS & SHS"}
+            ), scheduling configurations, and academic year archives.
           </p>
         </div>
 
@@ -1678,83 +2456,56 @@ export default function SchoolProfileSettings() {
         })}
       </div>
 
-      {/* TAB 1: SCHOOL PROFILE */}
+      {/* TAB 1: DNHS PROFILE & SIGNATORIES */}
       {(activeSubTab === "profile" || activeSubTab === "identity" || activeSubTab === "signatories") && (
         <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-          {/* CARD 1: SCHOOL PROFILE (BASIC INFORMATION) */}
+          {/* CARD 1: DIADI NHS INSTITUTIONAL IDENTITY & CURRICULAR LEVELS */}
           <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 14, padding: 20, boxShadow: "0 2px 8px rgba(15,23,42,0.04)" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
               <div>
                 <h2 style={{ margin: 0, color: "#1f2c6f", fontSize: 16, fontWeight: 800 }}>
-                  School Profile
+                  Diadi National High School — Institutional Identity
                 </h2>
                 <p style={{ margin: "2px 0 0", color: "#64748b", fontSize: 12 }}>
-                  Configure school type, name of the school, optional school ID, and curricular levels offered.
+                  Official DepEd institutional metadata is locked by default to prevent accidental edits; configure active curricular levels below.
                 </p>
               </div>
-              <span style={{ fontSize: 10, fontWeight: 800, background: "#f8fafc", border: "1px solid #e2e8f0", color: "#475569", padding: "3px 8px", borderRadius: 4 }}>
-                BASIC INFORMATION
-              </span>
+              <button
+                type="button"
+                id="btn-toggle-identity-lock"
+                onClick={() => setIsEditingIdentity((prev) => !prev)}
+                style={{
+                  border: "1px solid #cbd5e1",
+                  background: isEditingIdentity ? "#eef2ff" : "#f8fafc",
+                  color: isEditingIdentity ? "#3B4197" : "#475569",
+                  borderRadius: 8,
+                  padding: "6px 12px",
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                {isEditingIdentity ? "Lock Identity Fields" : "Unlock Identity Fields"}
+              </button>
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
-              <Field label="School Type">
-                <select
-                  id="select-school-type"
-                  value={profile.schoolType || "Basic Education (K-12)"}
-                  onChange={(e) => setProfile((prev) => ({ ...prev, schoolType: e.target.value }))}
-                  style={selectStyle()}
-                >
-                  <option value="Basic Education (K-12)">Basic Education (K-12)</option>
-                  <option value="Higher Education (CHED)">Higher Education (CHED)</option>
-                  <option value="Technical-Vocational (TESDA)">Technical-Vocational (TESDA)</option>
-                  <option value="Integrated / Others">Integrated / Others</option>
-                </select>
-              </Field>
-
-              <Field label="Name of the School">
-                <input
-                  type="text"
-                  id="input-school-name"
-                  value={profile.schoolName}
-                  onChange={(e) => setProfile((prev) => ({ ...prev, schoolName: e.target.value }))}
-                  style={{
-                    ...inputStyle(),
-                    fontWeight: 700,
-                    border: schoolNameError ? "1.5px solid #dc2626" : inputStyle().border,
-                    background: schoolNameError ? "#fef2f2" : "#ffffff",
-                  }}
-                  placeholder="e.g. DIADI NATIONAL HIGH SCHOOL"
-                />
-                {schoolNameError && (
-                  <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: "#dc2626" }}>
-                    {schoolNameError}
-                  </div>
-                )}
-              </Field>
-
-              <Field label="School ID (Optional)">
-                <input
-                  type="text"
-                  id="input-school-id"
-                  maxLength={6}
-                  value={profile.schoolId || ""}
-                  onChange={(e) => setProfile((prev) => ({ ...prev, schoolId: e.target.value }))}
-                  style={{
-                    ...inputStyle(),
-                    fontWeight: 700,
-                    letterSpacing: "0.05em",
-                    border: schoolIdError ? "1.5px solid #dc2626" : inputStyle().border,
-                    background: schoolIdError ? "#fef2f2" : "#ffffff",
-                  }}
-                  placeholder="e.g. 300627 (Optional)"
-                />
-                {schoolIdError && (
-                  <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: "#dc2626" }}>
-                    {schoolIdError}
-                  </div>
-                )}
-              </Field>
+            {/* Read-Only Institutional Banner + Curricular Levels Offered */}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 16, alignItems: "center" }}>
+              <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: "12px 14px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                  <span style={{ fontSize: 14.5, fontWeight: 900, color: "#1f2c6f" }}>
+                    {profile.schoolName || "DIADI NATIONAL HIGH SCHOOL"}
+                  </span>
+                  {profile.schoolId && (
+                    <span style={{ fontSize: 11, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: "#dbeafe", color: "#1e40af" }}>
+                      School ID: {profile.schoolId}
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: 12, color: "#475569", lineHeight: 1.5 }}>
+                  {[profile.region, profile.division, profile.district, profile.address].filter(Boolean).join(" • ")}
+                </div>
+              </div>
 
               <Field label="Curricular Levels Offered">
                 <select
@@ -1777,6 +2528,95 @@ export default function SchoolProfileSettings() {
                 </select>
               </Field>
             </div>
+
+            {/* Optional Unlocked Identity & Jurisdiction Editor */}
+            {isEditingIdentity && (
+              <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px dashed #cbd5e1", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 14 }}>
+                <Field label="Name of the School">
+                  <input
+                    type="text"
+                    id="input-school-name"
+                    value={profile.schoolName}
+                    onChange={(e) => setProfile((prev) => ({ ...prev, schoolName: e.target.value }))}
+                    style={{
+                      ...inputStyle(),
+                      fontWeight: 700,
+                      border: schoolNameError ? "1.5px solid #dc2626" : inputStyle().border,
+                      background: schoolNameError ? "#fef2f2" : "#ffffff",
+                    }}
+                    placeholder="e.g. DIADI NATIONAL HIGH SCHOOL"
+                  />
+                  {schoolNameError && (
+                    <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: "#dc2626" }}>
+                      {schoolNameError}
+                    </div>
+                  )}
+                </Field>
+
+                <Field label="DepEd School ID (6 Digits)">
+                  <input
+                    type="text"
+                    id="input-school-id"
+                    maxLength={6}
+                    value={profile.schoolId || ""}
+                    onChange={(e) => setProfile((prev) => ({ ...prev, schoolId: e.target.value }))}
+                    style={{
+                      ...inputStyle(),
+                      fontWeight: 700,
+                      letterSpacing: "0.05em",
+                      border: schoolIdError ? "1.5px solid #dc2626" : inputStyle().border,
+                      background: schoolIdError ? "#fef2f2" : "#ffffff",
+                    }}
+                    placeholder="e.g. 300627"
+                  />
+                  {schoolIdError && (
+                    <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: "#dc2626" }}>
+                      {schoolIdError}
+                    </div>
+                  )}
+                </Field>
+
+                <Field label="DepEd Region">
+                  <input
+                    type="text"
+                    value={profile.region}
+                    onChange={(e) => setProfile((prev) => ({ ...prev, region: e.target.value }))}
+                    style={inputStyle()}
+                    placeholder="e.g. Region II – Cagayan Valley"
+                  />
+                </Field>
+
+                <Field label="Schools Division Office (SDO)">
+                  <input
+                    type="text"
+                    value={profile.division}
+                    onChange={(e) => setProfile((prev) => ({ ...prev, division: e.target.value }))}
+                    style={inputStyle()}
+                    placeholder="e.g. Schools Division of Nueva Vizcaya"
+                  />
+                </Field>
+
+                <Field label="District Name">
+                  <input
+                    type="text"
+                    value={profile.district || ""}
+                    onChange={(e) => setProfile((prev) => ({ ...prev, district: e.target.value }))}
+                    style={inputStyle()}
+                    placeholder="e.g. Diadi District"
+                  />
+                </Field>
+
+                <Field label="Campus Physical Address">
+                  <input
+                    type="text"
+                    value={profile.address || ""}
+                    onChange={(e) => setProfile((prev) => ({ ...prev, address: e.target.value }))}
+                    style={inputStyle()}
+                    placeholder="e.g. Poblacion, Diadi, Nueva Vizcaya"
+                  />
+                </Field>
+              </div>
+            )}
           </div>
 
           {/* CARD 2: TIMETABLE LETTERHEAD, SIGNATORIES & OFFICIAL SEALS */}
@@ -1803,9 +2643,9 @@ export default function SchoolProfileSettings() {
                 </span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                {/* The Single Master Switch for Active Level (Filtered by Curricular Levels Offered) */}
-                <div style={{ display: "inline-flex", background: "#f1f5f9", padding: 4, borderRadius: 8, border: "1.5px solid #cbd5e1" }}>
-                  {profile.offeredLevels !== "shs_only" && (
+                {/* The Single Master Switch for Active Level (Toggle when both offered; static context badge when single level) */}
+                {(!profile.offeredLevels || profile.offeredLevels === "both") ? (
+                  <div style={{ display: "inline-flex", background: "#f1f5f9", padding: 4, borderRadius: 8, border: "1.5px solid #cbd5e1" }}>
                     <button
                       type="button"
                       id="btn-preview-level-jhs"
@@ -1825,8 +2665,6 @@ export default function SchoolProfileSettings() {
                     >
                       Junior High School (JHS)
                     </button>
-                  )}
-                  {profile.offeredLevels !== "jhs_only" && (
                     <button
                       type="button"
                       id="btn-preview-level-shs"
@@ -1846,8 +2684,22 @@ export default function SchoolProfileSettings() {
                     >
                       Senior High School (SHS)
                     </button>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <span
+                    style={{
+                      background: "#eef2ff",
+                      color: "#3B4197",
+                      border: "1px solid #c7d2fe",
+                      borderRadius: 999,
+                      padding: "6px 13px",
+                      fontSize: 12,
+                      fontWeight: 700,
+                    }}
+                  >
+                    {profile.offeredLevels === "shs_only" ? "Senior High School (SHS)" : "Junior High School (JHS)"}
+                  </span>
+                )}
 
                 <button
                   type="button"
@@ -2546,6 +3398,14 @@ export default function SchoolProfileSettings() {
                           <button
                             type="button"
                             onClick={() => {
+                              if (preparedList.length >= 6) {
+                                showNotice("Maximum of 6 Timetable Committee coordinators supported.", "warning");
+                                return;
+                              }
+                              if (preparedList.some((s) => !String(s?.name || "").trim())) {
+                                showNotice("Please fill in the blank coordinator name before adding another.", "warning");
+                                return;
+                              }
                               setProfile((prev) => {
                                 const prevJhs = (prev.signatoriesByLevel && prev.signatoriesByLevel.jhs) || DEFAULT_SIGNATORIES_BY_LEVEL.jhs;
                                 const currList = [...(prevJhs.preparedBy || DEFAULT_SIGNATORIES_BY_LEVEL.jhs.preparedBy)];
@@ -2577,8 +3437,10 @@ export default function SchoolProfileSettings() {
                         </div>
 
                         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
-                          {preparedList.map((sig, idx) => (
-                            <div key={idx} style={{ background: "#ffffff", padding: 10, borderRadius: 8, border: "1px solid #cbd5e1" }}>
+                          {preparedList.map((sig, idx) => {
+                            const isNameBlank = !String(sig.name || "").trim();
+                            return (
+                            <div key={idx} style={{ background: "#ffffff", padding: 10, borderRadius: 8, border: isNameBlank ? "1px solid #f59e0b" : "1px solid #cbd5e1" }}>
                               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                                 <span style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>
                                   Coordinator {idx + 1}
@@ -2632,8 +3494,20 @@ export default function SchoolProfileSettings() {
                                     };
                                   });
                                 }}
-                                style={{ ...inputStyle(), marginBottom: 6, fontWeight: 700, fontSize: 12 }}
+                                style={{
+                                  ...inputStyle(),
+                                  marginBottom: isNameBlank ? 3 : 6,
+                                  fontWeight: 700,
+                                  fontSize: 12,
+                                  border: isNameBlank ? "1px solid #f59e0b" : inputStyle().border,
+                                  background: isNameBlank ? "#fffbeb" : "#ffffff",
+                                }}
                               />
+                              {isNameBlank && (
+                                <div style={{ fontSize: 10, fontWeight: 700, color: "#b45309", marginBottom: 4 }}>
+                                  Required for printed timetable
+                                </div>
+                              )}
                               <input
                                 type="text"
                                 placeholder="Designation (e.g. CIC, MAPEH & SPA)"
@@ -2655,7 +3529,8 @@ export default function SchoolProfileSettings() {
                                 style={{ ...inputStyle(), fontSize: 11 }}
                               />
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
 
@@ -2814,7 +3689,7 @@ export default function SchoolProfileSettings() {
                             />
                             <input
                               type="text"
-                              placeholder="Title (e.g. District_In-Charge)"
+                              placeholder="Title (e.g. District-In-Charge)"
                               value={jhsSig.approved?.title ?? DEFAULT_SIGNATORIES_BY_LEVEL.jhs.approved.title}
                               onChange={(e) => {
                                 const val = e.target.value;
@@ -2860,6 +3735,14 @@ export default function SchoolProfileSettings() {
                           <button
                             type="button"
                             onClick={() => {
+                              if (preparedList.length >= 6) {
+                                showNotice("Maximum of 6 Prepared By signatories supported.", "warning");
+                                return;
+                              }
+                              if (preparedList.some((s) => !String(s?.name || "").trim())) {
+                                showNotice("Please fill in the blank signatory name before adding another.", "warning");
+                                return;
+                              }
                               setProfile((prev) => {
                                 const prevShs = (prev.signatoriesByLevel && prev.signatoriesByLevel.shs) || DEFAULT_SIGNATORIES_BY_LEVEL.shs;
                                 const currList = [...(prevShs.preparedBy || DEFAULT_SIGNATORIES_BY_LEVEL.shs.preparedBy)];
@@ -2890,8 +3773,10 @@ export default function SchoolProfileSettings() {
                         </div>
 
                         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12 }}>
-                          {preparedList.map((sig, idx) => (
-                            <div key={idx} style={{ background: "#ffffff", padding: 12, borderRadius: 8, border: "1px solid #cbd5e1" }}>
+                          {preparedList.map((sig, idx) => {
+                            const isNameBlank = !String(sig.name || "").trim();
+                            return (
+                            <div key={idx} style={{ background: "#ffffff", padding: 12, borderRadius: 8, border: isNameBlank ? "1px solid #f59e0b" : "1px solid #cbd5e1" }}>
                               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                                 <span style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>
                                   Prepared by {idx + 1}
@@ -2943,8 +3828,20 @@ export default function SchoolProfileSettings() {
                                     };
                                   });
                                 }}
-                                style={{ ...inputStyle(), marginBottom: 6, fontWeight: 700, fontSize: 12 }}
+                                style={{
+                                  ...inputStyle(),
+                                  marginBottom: isNameBlank ? 3 : 6,
+                                  fontWeight: 700,
+                                  fontSize: 12,
+                                  border: isNameBlank ? "1px solid #f59e0b" : inputStyle().border,
+                                  background: isNameBlank ? "#fffbeb" : "#ffffff",
+                                }}
                               />
+                              {isNameBlank && (
+                                <div style={{ fontSize: 10, fontWeight: 700, color: "#b45309", marginBottom: 4 }}>
+                                  Required for printed timetable
+                                </div>
+                              )}
                               <input
                                 type="text"
                                 placeholder="Title (e.g. School Principal IV)"
@@ -2965,7 +3862,8 @@ export default function SchoolProfileSettings() {
                                 style={{ ...inputStyle(), fontSize: 11 }}
                               />
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
 
@@ -3139,80 +4037,44 @@ export default function SchoolProfileSettings() {
                   );
                 })()}
 
-                <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 20 }}>
-                  <button type="button" onClick={handleSaveProfile} style={primaryActionStyle()}>
-                    Save {signatoryLevel.toUpperCase()} Signatory Roster
-                  </button>
-                </div>
               </div>
             </div>
           </div>
 
-          {/* CARD 3: GOVERNANCE AND LOCATION */}
+          {/* CARD 3: DNHS CONTACT COORDINATES */}
           <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 14, padding: 20, boxShadow: "0 2px 8px rgba(15,23,42,0.04)" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
               <div>
                 <h2 style={{ margin: 0, color: "#1f2c6f", fontSize: 16, fontWeight: 800 }}>
-                  Governance and Location
+                  DNHS Contact Coordinates
                 </h2>
                 <p style={{ margin: "2px 0 0", color: "#64748b", fontSize: 12 }}>
-                  Administrative jurisdiction, regional division hierarchy, and communication coordinates
+                  Official email and school portal URL printed in the timetable footer bar
                 </p>
               </div>
               <span style={{ fontSize: 10, fontWeight: 800, background: "#f8fafc", border: "1px solid #e2e8f0", color: "#475569", padding: "2px 8px", borderRadius: 4 }}>
-                GOVERNANCE & JURISDICTION
+                CONTACT FOOTER
               </span>
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 14 }}>
-              <Field label="DepEd Region">
-                <input
-                  type="text"
-                  value={profile.region}
-                  onChange={(e) => setProfile((prev) => ({ ...prev, region: e.target.value }))}
-                  style={inputStyle()}
-                  placeholder="e.g. Region II – Cagayan Valley"
-                />
-              </Field>
-
-              <Field label="Schools Division Office (SDO)">
-                <input
-                  type="text"
-                  value={profile.division}
-                  onChange={(e) => setProfile((prev) => ({ ...prev, division: e.target.value }))}
-                  style={inputStyle()}
-                  placeholder="e.g. Schools Division of Nueva Vizcaya"
-                />
-              </Field>
-
-              <Field label="District Name">
-                <input
-                  type="text"
-                  value={profile.district || ""}
-                  onChange={(e) => setProfile((prev) => ({ ...prev, district: e.target.value }))}
-                  style={inputStyle()}
-                  placeholder="e.g. Diadi District"
-                />
-              </Field>
-
-              <Field label="Campus Physical Address">
-                <input
-                  type="text"
-                  value={profile.address || ""}
-                  onChange={(e) => setProfile((prev) => ({ ...prev, address: e.target.value }))}
-                  style={inputStyle()}
-                  placeholder="e.g. Poblacion, Diadi, Nueva Vizcaya"
-                />
-              </Field>
-
               <Field label="Official Institutional Email">
                 <input
-                  type="text"
+                  type="email"
                   value={profile.email || ""}
                   onChange={(e) => setProfile((prev) => ({ ...prev, email: e.target.value }))}
-                  style={inputStyle()}
+                  style={{
+                    ...inputStyle(),
+                    border: emailError ? "1.5px solid #dc2626" : inputStyle().border,
+                    background: emailError ? "#fef2f2" : "#ffffff",
+                  }}
                   placeholder="e.g. 300627@deped.gov.ph"
                 />
+                {emailError && (
+                  <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: "#dc2626" }}>
+                    {emailError}
+                  </div>
+                )}
               </Field>
 
               <Field label="School Website / Portal">
@@ -3220,16 +4082,28 @@ export default function SchoolProfileSettings() {
                   type="text"
                   value={profile.website || ""}
                   onChange={(e) => setProfile((prev) => ({ ...prev, website: e.target.value }))}
-                  style={inputStyle()}
+                  style={{
+                    ...inputStyle(),
+                    border: websiteError ? "1.5px solid #dc2626" : inputStyle().border,
+                    background: websiteError ? "#fef2f2" : "#ffffff",
+                  }}
                   placeholder="e.g. www.deped-nv.com.ph"
                 />
+                {websiteError && (
+                  <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: "#dc2626" }}>
+                    {websiteError}
+                  </div>
+                )}
               </Field>
             </div>
           </div>
 
-          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, marginTop: 4 }}>
+            <span style={{ fontSize: 12, color: "#64748b" }}>
+              Edits auto-save automatically to local storage and MySQL sync.
+            </span>
             <button type="button" onClick={handleSaveProfile} style={primaryActionStyle()}>
-              Save All School Profile Settings
+              Confirm & Sync DNHS Settings
             </button>
           </div>
         </div>
@@ -3248,9 +4122,9 @@ export default function SchoolProfileSettings() {
               </p>
             </div>
 
-            {/* Level Switcher Pill */}
-            <div style={{ display: "flex", background: "#f2f4f8", borderRadius: 10, padding: 3 }}>
-              {profile.offeredLevels !== "shs_only" && (
+            {/* Level Switcher Pill (Toggle when both offered; static context badge when single level) */}
+            {(!profile.offeredLevels || profile.offeredLevels === "both") ? (
+              <div style={{ display: "flex", background: "#f2f4f8", borderRadius: 10, padding: 3 }}>
                 <button
                   type="button"
                   id="btn-level-jhs"
@@ -3259,8 +4133,6 @@ export default function SchoolProfileSettings() {
                 >
                   Junior High School (JHS)
                 </button>
-              )}
-              {profile.offeredLevels !== "jhs_only" && (
                 <button
                   type="button"
                   id="btn-level-shs"
@@ -3269,8 +4141,23 @@ export default function SchoolProfileSettings() {
                 >
                   Senior High School (SHS)
                 </button>
-              )}
-            </div>
+              </div>
+            ) : (
+              <span
+                title="Configured Curricular Level (change in School Profile tab)"
+                style={{
+                  background: "#eef2ff",
+                  color: "#3B4197",
+                  border: "1px solid #c7d2fe",
+                  borderRadius: 999,
+                  padding: "6px 13px",
+                  fontSize: 12,
+                  fontWeight: 700,
+                }}
+              >
+                {profile.offeredLevels === "shs_only" ? "Senior High School (SHS)" : "Junior High School (JHS)"}
+              </span>
+            )}
           </div>
 
           <SectionBlock title="School Operating Hours">
@@ -3282,22 +4169,68 @@ export default function SchoolProfileSettings() {
                   onChange={(e) =>
                     updateCurrentConfig((cfg) => ({ ...cfg, schoolStartTime: e.target.value }))
                   }
-                  style={inputStyle()}
+                  style={{
+                    ...inputStyle(),
+                    border: operatingHoursError ? "1.5px solid #dc2626" : inputStyle().border,
+                    background: operatingHoursError ? "#fef2f2" : "#ffffff",
+                  }}
                 />
               </Field>
 
               <Field label="Daily End Time">
                 <input
                   type="time"
-                  max="17:00"
                   value={currentLevelConfig.schoolEndTime || "17:00"}
                   onChange={(e) =>
                     updateCurrentConfig((cfg) => ({ ...cfg, schoolEndTime: e.target.value }))
                   }
-                  style={inputStyle()}
+                  style={{
+                    ...inputStyle(),
+                    border: operatingHoursError ? "1.5px solid #dc2626" : inputStyle().border,
+                    background: operatingHoursError ? "#fef2f2" : "#ffffff",
+                  }}
                 />
               </Field>
             </div>
+            {operatingHoursError && (
+              <div
+                style={{
+                  marginTop: 10,
+                  padding: "8px 12px",
+                  background: "#fef2f2",
+                  border: "1px solid #fecaca",
+                  borderRadius: 8,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  color: "#991b1b",
+                }}
+              >
+                <span>{operatingHoursError}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateCurrentConfig((cfg) => ({ ...cfg, schoolStartTime: "07:30", schoolEndTime: "17:00" }))
+                  }
+                  style={{
+                    background: "#dc2626",
+                    color: "#ffffff",
+                    border: "none",
+                    borderRadius: 6,
+                    padding: "4px 10px",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Reset to 07:30 AM – 05:00 PM
+                </button>
+              </div>
+            )}
           </SectionBlock>
 
           {/* Session Type & Calendar Settings */}
@@ -3308,9 +4241,14 @@ export default function SchoolProfileSettings() {
 
             {/* Session Type Pill Selector */}
             <div style={{ marginBottom: 14 }}>
-              <span style={{ fontSize: 12, fontWeight: 700, color: "#5f6b90", display: "block", marginBottom: 6 }}>
-                Session Type Selector
-              </span>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: "#5f6b90" }}>
+                  Session Type Selector
+                </span>
+                <span style={{ fontSize: 11, color: "#64748b" }}>
+                  Switches Operating Days, Interactive Period Schedule, Duration, and Breaks below
+                </span>
+              </div>
               <div style={{ display: "inline-flex", border: "1px solid #dce5ff", borderRadius: 999, padding: 3, background: "#f5f8ff" }}>
                 <button
                   type="button"
@@ -3341,8 +4279,8 @@ export default function SchoolProfileSettings() {
                     <strong style={{ color: "#2563eb" }}>Blue</strong>: Active ({activeSession === "regular" ? "Regular Session" : "Shortened Session"})
                   </span>
                   <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                    <span style={{ width: 10, height: 10, borderRadius: "50%", background: "#dbeafe", border: "1px solid #93c5fd" }} />
-                    <strong style={{ color: "#1e40af" }}>Light Blue</strong>: {activeSession === "regular" ? "Shortened Session" : "Regular Session"}
+                    <span style={{ width: 10, height: 10, borderRadius: "50%", background: "#ecfeff", border: "1.5px solid #0891b2" }} />
+                    <strong style={{ color: "#0e7490" }}>Teal</strong>: {activeSession === "regular" ? "Shortened Session" : "Regular Session"}
                   </span>
                   <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
                     <span style={{ width: 10, height: 10, borderRadius: "50%", background: "#f1f5f9", border: "1px solid #cbd5e1" }} />
@@ -3380,59 +4318,19 @@ export default function SchoolProfileSettings() {
                 activeSession={activeSession}
                 activeLevel={activeLevel}
                 onBreakMove={(breakKey, targetAfterPeriod) => {
-                  const brks = activeSessionConfig.breaks || {};
-                  const morningAfter = brks.morning?.enabled ? Number(brks.morning.afterPeriod) : 0;
-                  const lunchAfter = brks.lunch?.enabled ? Number(brks.lunch.afterPeriod) : 99;
-                  const afternoonAfter = brks.afternoon?.enabled ? Number(brks.afternoon.afterPeriod) : 999;
-
-                  if (breakKey === "morning") {
-                    if (brks.lunch?.enabled && targetAfterPeriod >= lunchAfter) {
-                      showNotice(`Morning Recess must take place before Lunch Break (${getOrdinalPeriodLabel(lunchAfter)}).`, "error");
-                      return;
-                    }
-                    if (brks.afternoon?.enabled && targetAfterPeriod >= afternoonAfter) {
-                      showNotice(`Morning Recess must take place before Afternoon Break (${getOrdinalPeriodLabel(afternoonAfter)}).`, "error");
-                      return;
-                    }
-                  }
-
-                  if (breakKey === "lunch") {
-                    if (brks.morning?.enabled && targetAfterPeriod <= morningAfter) {
-                      showNotice(`Lunch Break must take place after Morning Recess (${getOrdinalPeriodLabel(morningAfter)}).`, "error");
-                      return;
-                    }
-                    if (brks.afternoon?.enabled && targetAfterPeriod >= afternoonAfter) {
-                      showNotice(`Lunch Break must take place before Afternoon Break (${getOrdinalPeriodLabel(afternoonAfter)}).`, "error");
-                      return;
-                    }
-                  }
-
-                  if (breakKey === "afternoon") {
-                    if (brks.lunch?.enabled && targetAfterPeriod <= lunchAfter) {
-                      showNotice(`Afternoon Break must take place after Lunch Break (${getOrdinalPeriodLabel(lunchAfter)}).`, "error");
-                      return;
-                    }
-                    if (brks.morning?.enabled && targetAfterPeriod <= morningAfter) {
-                      showNotice(`Afternoon Break must take place after Morning Recess (${getOrdinalPeriodLabel(morningAfter)}).`, "error");
-                      return;
-                    }
-                  }
-
-                  updateActiveSessionConfig((sCfg) => ({
-                    ...sCfg,
-                    breaks: {
-                      ...sCfg.breaks,
-                      [breakKey]: {
-                        ...(sCfg.breaks?.[breakKey] || {}),
-                        afterPeriod: targetAfterPeriod,
-                      },
-                    },
-                  }));
+                  handleValidatedBreakUpdate(breakKey, {
+                    ...(activeSessionConfig.breaks?.[breakKey] || {}),
+                    afterPeriod: targetAfterPeriod,
+                  });
                 }}
                 onApplyPreset={handleApplyPreset}
                 onSyncOperatingHours={(newEndTime) => {
                   updateCurrentConfig((cfg) => ({ ...cfg, schoolEndTime: newEndTime }));
                   showNotice(`Updated Daily End Time to ${newEndTime} to match the bell schedule!`, "success");
+                }}
+                onAdjustStartTime={(newStartTime) => {
+                  updateCurrentConfig((cfg) => ({ ...cfg, schoolStartTime: newStartTime }));
+                  showNotice(`Adjusted Daily Start Time to ${newStartTime} to fit operating hours.`, "success");
                 }}
               />
             </div>
@@ -3441,47 +4339,58 @@ export default function SchoolProfileSettings() {
             <div style={{ border: "1px solid #dce5ff", borderRadius: 12, padding: 14, background: "#ffffff", marginBottom: 14 }}>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginBottom: 14 }}>
                 <div>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, minHeight: 25 }}>
                     <label style={{ fontSize: 12, fontWeight: 700, color: "#3B4197" }}>
                       {`Period Duration (mins) — ${activeSession === "regular" ? "Regular" : "Shortened"}`}
                     </label>
-                    <button
-                      id="btn-deped-compliance"
-                      type="button"
-                      onClick={() => setShowDepEdCompliance((prev) => !prev)}
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 5,
-                        border: "1px solid #c7d2fe",
-                        borderRadius: 6,
-                        background: showDepEdCompliance ? "#e0e7ff" : "#ffffff",
-                        color: "#3B4197",
-                        fontSize: 11,
-                        fontWeight: 700,
-                        padding: "3px 8px",
-                        cursor: "pointer",
-                      }}
-                      title="Audit weekly time allotment against DepEd MATATAG Flexibility statutory minimums"
-                    >
-                      {showDepEdCompliance ? "Hide DepEd Audit" : "DepEd Audit"}
-                    </button>
                   </div>
                   <input
                     type="number"
                     min={20}
                     max={120}
                     value={activeSessionConfig.duration}
-                    onChange={(e) =>
-                      updateActiveSessionConfig((sCfg) => ({ ...sCfg, duration: Number(e.target.value) }))
-                    }
-                    style={inputStyle()}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      updateActiveSessionConfig((sCfg) => ({
+                        ...sCfg,
+                        duration: raw === "" ? "" : Number(raw),
+                      }));
+                    }}
+                    onBlur={(e) => {
+                      const clamped = clampPeriodDuration(e.target.value);
+                      if (Number(e.target.value) !== clamped) {
+                        updateActiveSessionConfig((sCfg) => ({ ...sCfg, duration: clamped }));
+                      }
+                    }}
+                    style={{
+                      ...inputStyle(),
+                      border:
+                        !Number.isFinite(Number(activeSessionConfig.duration)) ||
+                        Number(activeSessionConfig.duration) < 20 ||
+                        Number(activeSessionConfig.duration) > 120
+                          ? "1.5px solid #dc2626"
+                          : inputStyle().border,
+                      background:
+                        !Number.isFinite(Number(activeSessionConfig.duration)) ||
+                        Number(activeSessionConfig.duration) < 20 ||
+                        Number(activeSessionConfig.duration) > 120
+                          ? "#fef2f2"
+                          : "#ffffff",
+                    }}
                   />
-                  <div style={{ marginTop: 6, display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {(!Number.isFinite(Number(activeSessionConfig.duration)) ||
+                    Number(activeSessionConfig.duration) < 20 ||
+                    Number(activeSessionConfig.duration) > 120) && (
+                    <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: "#dc2626" }}>
+                      Period Duration must be between 20 and 120 minutes.
+                    </div>
+                  )}
+                  <div style={{ marginTop: 6, display: "flex", flexWrap: "wrap", gap: 5 }}>
                     {[
-                      { mins: 60, label: "60m (Option A — Diadi NHS)" },
-                      { mins: 50, label: "50m (Standard 5-Day)" },
-                      { mins: 45, label: "45m (Shortened / Shift)" },
+                      { mins: 60, label: "60m (DNHS)", title: "60 mins — DNHS 60m Block (4×/wk = 240m)" },
+                      { mins: 55, label: "55m (Opt. B)", title: "55 mins — DepEd DO 012 Option B (5× Core / 4× FIL, AP, MAPEH, TLE)" },
+                      { mins: 50, label: "50m (Opt. B)", title: "50 mins — DepEd DO 012 Option B (5× Core / 4× FIL, AP, MAPEH, TLE)" },
+                      { mins: 45, label: "45m (Opt. A)", title: "45 mins — DepEd DO 012 Option A (5×/wk All Learning Areas = 225m)" },
                     ].map((preset) => {
                       const isSelected = Number(activeSessionConfig.duration) === preset.mins;
                       return (
@@ -3489,14 +4398,16 @@ export default function SchoolProfileSettings() {
                           key={preset.mins}
                           type="button"
                           onClick={() => updateActiveSessionConfig((sCfg) => ({ ...sCfg, duration: preset.mins }))}
+                          title={preset.title}
                           style={{
-                            border: isSelected ? "1.5px solid #3B4197" : "1px solid #d1d5db",
+                            border: isSelected ? "1.5px solid #3B4197" : "1px solid #cbd5e1",
                             background: isSelected ? "#eef2ff" : "#ffffff",
-                            color: isSelected ? "#3B4197" : "#4b5563",
+                            color: isSelected ? "#3B4197" : "#475569",
                             fontWeight: isSelected ? 700 : 500,
                             borderRadius: 6,
-                            padding: "2px 7px",
-                            fontSize: 10.5,
+                            padding: "4px 8px",
+                            fontSize: 11,
+                            whiteSpace: "nowrap",
                             cursor: "pointer",
                           }}
                         >
@@ -3505,56 +4416,10 @@ export default function SchoolProfileSettings() {
                       );
                     })}
                   </div>
-                  {Number(activeSessionConfig.duration) < 60 && (
-                    <div
-                      id="period-duration-shortfall-alert"
-                      style={{
-                        marginTop: 10,
-                        background: "#fffbeb",
-                        border: "1.5px solid #f59e0b",
-                        borderRadius: 8,
-                        padding: "10px 14px",
-                        display: "flex",
-                        alignItems: "flex-start",
-                        justifyContent: "space-between",
-                        flexWrap: "wrap",
-                        gap: 10,
-                      }}
-                    >
-                      <div style={{ flex: 1, minWidth: 240 }}>
-                        <div style={{ fontSize: 12, fontWeight: 700, color: "#92400e", marginBottom: 2 }}>
-                          Instructional Time Shortfall Alert
-                        </div>
-                        <p style={{ margin: 0, fontSize: 11.5, color: "#78350f", lineHeight: 1.45 }}>
-                          Subject requirements specify <strong>60 minutes for 4 meetings per week</strong> (240 mins/week total). With the current duration of <strong>{activeSessionConfig.duration} minutes</strong>, 4 meetings deliver only <strong>{4 * Number(activeSessionConfig.duration)} minutes/week</strong> (a shortfall of <strong>{240 - 4 * Number(activeSessionConfig.duration)} minutes/week</strong>). To prevent time shortfalls, the ideal period duration is <strong>60 minutes per meeting</strong>.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        id="btn-apply-ideal-60m"
-                        onClick={() => updateActiveSessionConfig((sCfg) => ({ ...sCfg, duration: 60 }))}
-                        style={{
-                          background: "#d97706",
-                          color: "#ffffff",
-                          border: "none",
-                          borderRadius: 6,
-                          padding: "6px 12px",
-                          fontSize: 11.5,
-                          fontWeight: 700,
-                          cursor: "pointer",
-                          whiteSpace: "nowrap",
-                          boxShadow: "0 1px 3px rgba(0,0,0,0.1)",
-                        }}
-                        title="Set period duration to the ideal 60 minutes"
-                      >
-                        Set to 60 Mins (Ideal)
-                      </button>
-                    </div>
-                  )}
                 </div>
 
                 <div>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, minHeight: 25 }}>
                     <label style={{ fontSize: 12, fontWeight: 700, color: "#3B4197" }}>
                       Periods Per Day (Max 10)
                     </label>
@@ -3566,18 +4431,18 @@ export default function SchoolProfileSettings() {
                         display: "inline-flex",
                         alignItems: "center",
                         gap: 5,
-                        border: "1px solid #c7d2fe",
-                        borderRadius: 6,
-                        background: showPeriodCalculator ? "#e0e7ff" : "#ffffff",
-                        color: "#3B4197",
+                        border: "1px solid #a5b4fc",
+                        borderRadius: 7,
+                        background: showPeriodCalculator ? "#3B4197" : "#eef2ff",
+                        color: showPeriodCalculator ? "#ffffff" : "#3B4197",
                         fontSize: 11,
                         fontWeight: 700,
-                        padding: "3px 8px",
+                        padding: "4px 9px",
                         cursor: "pointer",
                       }}
                       title="Calculate recommended period count based on subjects and school hours"
                     >
-                      {showPeriodCalculator ? "Hide Calculator" : "Period Calculator"}
+                      <span>{showPeriodCalculator ? "▾ Hide Calculator" : "▸ Period Calculator"}</span>
                     </button>
                   </div>
                   <input
@@ -3586,98 +4451,230 @@ export default function SchoolProfileSettings() {
                     max={10}
                     value={activeSessionConfig.manualPeriodCount}
                     onChange={(e) => {
-                      const rawVal = Number(e.target.value);
-                      const val = isNaN(rawVal) ? 8 : Math.max(1, Math.min(10, rawVal));
-                      updateActiveSessionConfig((sCfg) => ({ ...sCfg, manualPeriodCount: val }));
+                      const raw = e.target.value;
+                      if (raw === "") {
+                        updateActiveSessionConfig((sCfg) => ({
+                          ...sCfg,
+                          manualPeriodCount: "",
+                        }));
+                        return;
+                      }
+                      const num = Math.round(Number(raw));
+                      if (!Number.isFinite(num)) return;
+                      updateActiveSessionConfig((sCfg) => ({
+                        ...sCfg,
+                        manualPeriodCount: num,
+                        breaks:
+                          num >= 1 && num <= 10
+                            ? reconcileBreaksForPeriodCount(sCfg.breaks, num)
+                            : sCfg.breaks,
+                      }));
                     }}
-                    style={inputStyle()}
+                    onBlur={(e) => {
+                      const raw = e.target.value;
+                      const fallback = activeSession === "shortened" ? 6 : 8;
+                      const parsed = raw === "" ? fallback : Math.round(Number(raw));
+                      const clamped =
+                        raw === ""
+                          ? fallback
+                          : !Number.isFinite(parsed)
+                            ? fallback
+                            : Math.max(1, Math.min(10, parsed));
+                      if (raw === "" || Number(raw) !== clamped) {
+                        updateActiveSessionConfig((sCfg) => ({
+                          ...sCfg,
+                          manualPeriodCount: clamped,
+                          breaks: reconcileBreaksForPeriodCount(sCfg.breaks, clamped),
+                        }));
+                      }
+                    }}
+                    style={{
+                      ...inputStyle(),
+                      border: periodCountError ? "1.5px solid #dc2626" : inputStyle().border,
+                      background: periodCountError ? "#fef2f2" : "#ffffff",
+                    }}
                   />
+                  {periodCountError && (
+                    <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: "#dc2626" }}>
+                      {periodCountError}
+                    </div>
+                  )}
+                  <div style={{ marginTop: 7, fontSize: 11, color: "#64748b", fontWeight: 500 }}>
+                    Weekly capacity: <strong>{subjectBellAudit.weeklyBellCapacity}</strong> slots/wk ({activeSessionConfig.duration}m/slot)
+                  </div>
                 </div>
               </div>
 
-              {/* DepEd MATATAG Flexibility Audit Expandable Card */}
-              {showDepEdCompliance && (() => {
-                const duration = Number(activeSessionConfig.duration) || 60;
-                const coreMeetings = duration === 60 ? 4 : 5;
-                const coreMins = coreMeetings * duration;
-                const corePass = coreMins >= 225;
-                const appliedMeetings = 4;
-                const appliedMins = appliedMeetings * duration;
-                const appliedPass = appliedMins >= 200;
-                const hgpMins = 1 * duration;
-                const hgpPass = hgpMins >= 45;
-
-                return (
-                  <div
-                    style={{
-                      marginBottom: 16,
-                      border: "1px solid #c7d2fe",
-                      borderRadius: 10,
-                      background: "#f8faff",
-                      padding: "14px 16px",
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
-                      <span style={{ fontSize: 13, fontWeight: 700, color: "#1f2c6f" }}>
-                        DepEd MATATAG Statutory Weekly Time Allotment Audit
-                      </span>
-                      <span
+              {/* Full-width Whole-Week Blended DepEd DO 012 Instructional Time & Bell Slot Fit Audit */}
+              {(subjectBellAudit.shortfallSubjects.length > 0 ||
+                subjectBellAudit.overallocatedSubjects.length > 0 ||
+                subjectBellAudit.overflowingTracks.length > 0) ? (
+                <div
+                  id="period-duration-shortfall-alert"
+                  style={{
+                    marginBottom: 16,
+                    background: subjectBellAudit.overflowingTracks.length > 0
+                      ? "#fef2f2"
+                      : subjectBellAudit.shortfallSubjects.length > 0
+                        ? "#fffbeb"
+                        : "#eef2ff",
+                    border: subjectBellAudit.overflowingTracks.length > 0
+                      ? "1.5px solid #f87171"
+                      : subjectBellAudit.shortfallSubjects.length > 0
+                        ? "1.5px solid #f59e0b"
+                        : "1.5px solid #818cf8",
+                    borderRadius: 10,
+                    padding: "12px 14px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+                    <div style={{ flex: 1, minWidth: 260 }}>
+                      <div
                         style={{
-                          fontSize: 11,
-                          fontWeight: 700,
-                          background: corePass && appliedPass && hgpPass ? "#dcfce7" : "#fef3c7",
-                          color: corePass && appliedPass && hgpPass ? "#166534" : "#92400e",
-                          padding: "2px 8px",
-                          borderRadius: 999,
+                          fontSize: 12.5,
+                          fontWeight: 800,
+                          color: subjectBellAudit.overflowingTracks.length > 0
+                            ? "#991b1b"
+                            : subjectBellAudit.shortfallSubjects.length > 0
+                              ? "#92400e"
+                              : "#312e81",
+                          marginBottom: 3,
                         }}
                       >
-                        {corePass && appliedPass && hgpPass ? "Fully Compliant" : "Flexible Shift Plan"}
-                      </span>
+                        Whole-Week Audit ({subjectBellAudit.bellInfo.regularDays.length} Reg × {subjectBellAudit.bellInfo.regularDuration}m
+                        {subjectBellAudit.bellInfo.shortenedDays.length > 0
+                          ? ` + ${subjectBellAudit.bellInfo.shortenedDays.length} Short × ${subjectBellAudit.bellInfo.shortenedDuration}m`
+                          : ""}
+                        {" "}• {subjectBellAudit.weeklyBellCapacity} slots/wk)
+                      </div>
+                      <p style={{ margin: 0, fontSize: 11.5, color: "#475569", lineHeight: 1.5 }}>
+                        {subjectBellAudit.shortfallSubjects.length > 0 && (
+                          <span>
+                            <strong>{subjectBellAudit.shortfallSubjects.length}</strong> subject(s) have a DepEd weekly minutes shortfall (e.g.{" "}
+                            {subjectBellAudit.shortfallSubjects.slice(0, 4).map((s) => `${s.subjectCode}: ${s.weeklyLabel} < ${s.targetMins}m`).join(", ")}
+                            {subjectBellAudit.shortfallSubjects.length > 4 ? "…" : ""}).{" "}
+                          </span>
+                        )}
+                        {subjectBellAudit.overallocatedSubjects.length > 0 && (
+                          <span>
+                            <strong>{subjectBellAudit.overallocatedSubjects.length}</strong> subject(s) are over-allocated at higher meetings/wk (
+                            {subjectBellAudit.overallocatedSubjects.slice(0, 4).map((s) => `${s.subjectCode}: ${s.classes}× → can be ${s.recommendedClasses}×`).join(", ")}
+                            {subjectBellAudit.overallocatedSubjects.length > 4 ? "…" : ""}).{" "}
+                          </span>
+                        )}
+                      </p>
                     </div>
-
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10 }}>
-                      <div style={{ background: "#ffffff", border: "1px solid #e0e7ff", borderRadius: 8, padding: "10px 12px" }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                          <span style={{ fontSize: 12, fontWeight: 700, color: "#1e1e38" }}>Core Subjects</span>
-                          <span style={{ fontSize: 11, fontWeight: 700, color: corePass ? "#16a34a" : "#d97706" }}>
-                            {corePass ? "Compliant" : "Shortfall"}
-                          </span>
-                        </div>
-                        <div style={{ marginTop: 4, fontSize: 12, fontWeight: 700, color: "#3B4197" }}>
-                          {coreMeetings}×{duration}m = {coreMins} mins/wk
-                        </div>
-                        <div style={{ fontSize: 10, color: "#6b7280" }}>Statutory Min: 225m</div>
-                      </div>
-
-                      <div style={{ background: "#ffffff", border: "1px solid #e0e7ff", borderRadius: 8, padding: "10px 12px" }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                          <span style={{ fontSize: 12, fontWeight: 700, color: "#1e1e38" }}>Applied & Skills</span>
-                          <span style={{ fontSize: 11, fontWeight: 700, color: appliedPass ? "#16a34a" : "#d97706" }}>
-                            {appliedPass ? "Compliant" : "Flexible"}
-                          </span>
-                        </div>
-                        <div style={{ marginTop: 4, fontSize: 12, fontWeight: 700, color: "#3B4197" }}>
-                          {appliedMeetings}×{duration}m = {appliedMins} mins/wk
-                        </div>
-                        <div style={{ fontSize: 10, color: "#6b7280" }}>Statutory Min: 200m</div>
-                      </div>
-
-                      <div style={{ background: "#ffffff", border: "1px solid #e0e7ff", borderRadius: 8, padding: "10px 12px" }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                          <span style={{ fontSize: 12, fontWeight: 700, color: "#1e1e38" }}>Guidance & ARAL</span>
-                          <span style={{ fontSize: 11, fontWeight: 700, color: hgpPass ? "#16a34a" : "#d97706" }}>
-                            {hgpPass ? "Compliant" : "Shortfall"}
-                          </span>
-                        </div>
-                        <div style={{ marginTop: 4, fontSize: 12, fontWeight: 700, color: "#3B4197" }}>
-                          HGP: {hgpMins}m • ARAL: {duration}m
-                        </div>
-                        <div style={{ fontSize: 10, color: "#6b7280" }}>Statutory Min: 45m</div>
-                      </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                      {subjectBellAudit.shortfallSubjects.length > 0 && subjectBellAudit.overallocatedSubjects.length > 0 ? (
+                        <button
+                          type="button"
+                          id="btn-sync-recommended-meetings"
+                          onClick={() => handleSyncSubjectsToBellDuration("both")}
+                          style={{
+                            background: "#1f2c6f",
+                            color: "#ffffff",
+                            border: "none",
+                            borderRadius: 6,
+                            padding: "7px 12px",
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          One-Click Sync All to Bell
+                        </button>
+                      ) : (
+                        <>
+                          {subjectBellAudit.shortfallSubjects.length > 0 && (
+                            <button
+                              type="button"
+                              id="btn-sync-recommended-meetings"
+                              onClick={() => handleSyncSubjectsToBellDuration("shortfalls")}
+                              style={{
+                                background: "#b45309",
+                                color: "#ffffff",
+                                border: "none",
+                                borderRadius: 6,
+                                padding: "7px 12px",
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                whiteSpace: "nowrap",
+                              }}
+                              title="Increase meetings/wk so all subjects meet DepEd DO 012 weekly minutes"
+                            >
+                              Sync Meetings Up (Fix Shortfalls)
+                            </button>
+                          )}
+                          {subjectBellAudit.overallocatedSubjects.length > 0 && (
+                            <button
+                              type="button"
+                              id="btn-sync-recommended-meetings"
+                              onClick={() => handleSyncSubjectsToBellDuration("optimize")}
+                              style={{
+                                background: "#1f2c6f",
+                                color: "#ffffff",
+                                border: "none",
+                                borderRadius: 6,
+                                padding: "7px 12px",
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                whiteSpace: "nowrap",
+                              }}
+                              title="Reduce excess weekly meetings while maintaining full DepEd DO 012 compliance"
+                            >
+                              Optimize Meetings Down (e.g. 5× → 4×)
+                            </button>
+                          )}
+                        </>
+                      )}
                     </div>
                   </div>
-                );
-              })()}
+                  {subjectBellAudit.overflowingTracks.length > 0 && (
+                    <div
+                      style={{
+                        padding: "7px 10px",
+                        borderRadius: 6,
+                        background: "#fef2f2",
+                        border: "1px solid #fecaca",
+                        color: "#991b1b",
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                      }}
+                    >
+                      Slot Capacity Warning: Track demand exceeds your {subjectBellAudit.weeklyBellCapacity}-slot week for{" "}
+                      {subjectBellAudit.overflowingTracks.map((t) => `${t.trackName} (${t.slots}/${t.capacity})`).join(", ")}. Optimize meetings/wk or add periods/day.
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div
+                  style={{
+                    marginBottom: 16,
+                    background: "#f0fdf4",
+                    border: "1px solid #bbf7d0",
+                    borderRadius: 10,
+                    padding: "9px 14px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: 8,
+                    fontSize: 12,
+                    color: "#166534",
+                    fontWeight: 600,
+                  }}
+                >
+                  <span>
+                    Whole-Week Compliance ({subjectBellAudit.bellInfo.bellSummaryLabel} • {subjectBellAudit.weeklyBellCapacity} slots/wk): All {subjectBellAudit.totalCount} {activeLevel.toUpperCase()} subject(s) satisfy DepEd weekly minutes with zero slot conflicts.
+                  </span>
+                </div>
+              )}
 
               {/* Period Recommendation Calculator */}
               {showPeriodCalculator && (() => {
@@ -3730,80 +4727,138 @@ export default function SchoolProfileSettings() {
                       </div>
                     </div>
 
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, background: "#eef2ff", borderRadius: 8, padding: 10 }}>
+                    {calcResult.requiredFromCurriculum > calcResult.timeCapacity && (
+                      <div
+                        style={{
+                          marginBottom: 10,
+                          padding: "8px 10px",
+                          borderRadius: 8,
+                          background: "#fffbeb",
+                          border: "1px solid #fde68a",
+                          fontSize: 11.5,
+                          color: "#92400e",
+                          fontWeight: 600,
+                        }}
+                      >
+                        Curriculum demand ({calcResult.requiredFromCurriculum} periods/day) exceeds current bell capacity ({calcResult.timeCapacity} periods max). Applying {calcResult.recommendedPeriods} periods will cause a Schedule Overflow unless operating hours are expanded.
+                      </div>
+                    )}
+
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, background: "#eef2ff", borderRadius: 8, padding: 10 }}>
                       <span style={{ fontSize: 12, color: "#3B4197" }}>
                         Recommended: <strong>{calcResult.recommendedPeriods} Periods/Day</strong>
                       </span>
-                      <button
-                        id="btn-apply-calculated-periods"
-                        type="button"
-                        onClick={() => {
-                          updateActiveSessionConfig((sCfg) => ({ ...sCfg, manualPeriodCount: calcResult.recommendedPeriods }));
-                          showNotice(`Applied recommended ${calcResult.recommendedPeriods} periods/day.`);
-                        }}
-                        style={{
-                          border: "none",
-                          borderRadius: 6,
-                          background: "#3B4197",
-                          color: "#ffffff",
-                          fontWeight: 700,
-                          fontSize: 11.5,
-                          padding: "6px 12px",
-                          cursor: "pointer",
-                        }}
-                      >
-                        Apply {calcResult.recommendedPeriods} Periods
-                      </button>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        {calcResult.requiredFromCurriculum > calcResult.timeCapacity && calcResult.timeCapacity >= 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const cap = Math.max(1, Math.min(10, calcResult.timeCapacity));
+                              updateActiveSessionConfig((sCfg) => ({
+                                ...sCfg,
+                                manualPeriodCount: cap,
+                                breaks: reconcileBreaksForPeriodCount(sCfg.breaks, cap),
+                              }));
+                              showNotice(`Fitted schedule to ${cap} periods/day within current operating hours.`, "info");
+                            }}
+                            style={{
+                              border: "1px solid #d97706",
+                              borderRadius: 6,
+                              background: "#fffbeb",
+                              color: "#92400e",
+                              fontWeight: 700,
+                              fontSize: 11.5,
+                              padding: "6px 10px",
+                              cursor: "pointer",
+                            }}
+                          >
+                            Fit to Capacity ({calcResult.timeCapacity} Periods)
+                          </button>
+                        )}
+                        <button
+                          id="btn-apply-calculated-periods"
+                          type="button"
+                          onClick={() => {
+                            const rec = calcResult.recommendedPeriods;
+                            updateActiveSessionConfig((sCfg) => ({
+                              ...sCfg,
+                              manualPeriodCount: rec,
+                              breaks: reconcileBreaksForPeriodCount(sCfg.breaks, rec),
+                            }));
+                            showNotice(`Applied recommended ${rec} periods/day.`);
+                          }}
+                          style={{
+                            border: "none",
+                            borderRadius: 6,
+                            background: "#3B4197",
+                            color: "#ffffff",
+                            fontWeight: 700,
+                            fontSize: 11.5,
+                            padding: "6px 12px",
+                            cursor: "pointer",
+                          }}
+                        >
+                          Apply {calcResult.recommendedPeriods} Periods
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
               })()}
 
-              {/* Break Configuration Cards */}
-              <p style={{ margin: "14px 0 8px", color: "#25336f", fontSize: 13, fontWeight: 700 }}>
-                Break Configuration for {activeSession === "regular" ? "Regular Session" : "Shortened Session"}
-              </p>
+              {/* Break Configuration Cards (Compact 3-Column Row) */}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6, margin: "14px 0 8px" }}>
+                <p style={{ margin: 0, color: "#25336f", fontSize: 13, fontWeight: 700 }}>
+                  Break Configuration for {activeSession === "regular" ? "Regular Session" : "Shortened Session"}
+                </p>
+                <span style={{ fontSize: 11, color: "#64748b" }}>
+                  Tip: Drag breaks in the timeline above or set durations below
+                </span>
+              </div>
 
               {(() => {
                 const activeSessionPeriodCount = Math.max(1, Math.min(10, Number(activeSessionConfig.manualPeriodCount) || 8));
                 const maxAllowedBreakSlot = Math.max(1, activeSessionPeriodCount - 1);
+                const brks = activeSessionConfig.breaks || {};
+                const mPos = brks.morning?.enabled ? Number(brks.morning.afterPeriod) : null;
+                const lPos = brks.lunch?.enabled ? Number(brks.lunch.afterPeriod) : null;
+                const aPos = brks.afternoon?.enabled ? Number(brks.afternoon.afterPeriod) : null;
+                const allSlots = Array.from({ length: maxAllowedBreakSlot }, (_, idx) => idx + 1);
+
+                const morningDisabled = allSlots.filter(
+                  (s) => (lPos !== null && s >= lPos) || (aPos !== null && s >= aPos)
+                );
+                const lunchDisabled = allSlots.filter(
+                  (s) => (mPos !== null && s <= mPos) || (aPos !== null && s >= aPos)
+                );
+                const afternoonDisabled = allSlots.filter(
+                  (s) => (mPos !== null && s <= mPos) || (lPos !== null && s <= lPos)
+                );
 
                 return (
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 10 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
                     <BreakCard
                       title="Morning Recess"
                       config={activeSessionConfig.breaks.morning}
                       maxPeriods={maxAllowedBreakSlot}
-                      onChange={(updated) =>
-                        updateActiveSessionConfig((sCfg) => ({
-                          ...sCfg,
-                          breaks: { ...sCfg.breaks, morning: updated },
-                        }))
-                      }
+                      disabledSlots={morningDisabled}
+                      onChange={(updated) => handleValidatedBreakUpdate("morning", updated)}
                     />
 
                     <BreakCard
                       title="Lunch Break"
                       config={activeSessionConfig.breaks.lunch}
                       maxPeriods={maxAllowedBreakSlot}
-                      onChange={(updated) =>
-                        updateActiveSessionConfig((sCfg) => ({
-                          ...sCfg,
-                          breaks: { ...sCfg.breaks, lunch: updated },
-                        }))
-                      }
+                      disabledSlots={lunchDisabled}
+                      onChange={(updated) => handleValidatedBreakUpdate("lunch", updated)}
                     />
 
                     <BreakCard
                       title="Afternoon Break"
                       config={activeSessionConfig.breaks.afternoon}
                       maxPeriods={maxAllowedBreakSlot}
-                      onChange={(updated) =>
-                        updateActiveSessionConfig((sCfg) => ({
-                          ...sCfg,
-                          breaks: { ...sCfg.breaks, afternoon: updated },
-                        }))
-                      }
+                      disabledSlots={afternoonDisabled}
+                      onChange={(updated) => handleValidatedBreakUpdate("afternoon", updated)}
                     />
                   </div>
                 );
@@ -3811,622 +4866,1336 @@ export default function SchoolProfileSettings() {
             </div>
           </SectionBlock>
 
-          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 18 }}>
-            <button type="button" onClick={handleSaveConfig} style={primaryActionStyle()}>
-              Save {activeLevel.toUpperCase()} Bell Schedule
-            </button>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, marginTop: 18 }}>
+            <span style={{ fontSize: 12, color: "#64748b" }}>
+              Edits auto-save immediately to local storage and MySQL sync.
+            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                onClick={handleResetConfigToDefaults}
+                style={{
+                  border: "1px solid #cbd5e1",
+                  background: "#ffffff",
+                  color: "#475569",
+                  borderRadius: 10,
+                  padding: "10px 15px",
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Reset to DepEd Defaults
+              </button>
+              <button type="button" onClick={handleSaveConfig} style={primaryActionStyle()}>
+                Confirm & Sync {activeLevel.toUpperCase()} Bell Schedule
+              </button>
+            </div>
           </div>
         </div>
       )}
 
 
 
-      {/* TAB 3: ACADEMIC YEARS & HISTORICAL ARCHIVES */}
-      {(activeSubTab === "academic_years" || activeSubTab === "academic_policies" || activeSubTab === "terms" || activeSubTab === "rollover" || activeSubTab === "calendar") && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
-          {/* Header Banner */}
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "#ffffff", padding: "16px 22px", borderRadius: 14, border: "1px solid #e3e7ef", boxShadow: "0 2px 8px rgba(15,23,42,0.03)" }}>
-            <div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                <h2 style={{ margin: 0, color: "#1f2c6f", fontSize: 20, fontWeight: 900 }}>
-                  Academic Years & Historical Archives
-                </h2>
-                <span style={{ fontSize: 11, fontWeight: 800, padding: "3px 9px", borderRadius: 999, background: "#dbeafe", color: "#1e40af" }}>
-                  Diadi National High School
-                </span>
-              </div>
-              <p style={{ margin: 0, color: "#5d698d", fontSize: 13 }}>
-                Manage the active school year, access live and historical published schedules, inspect past section templates and faculty rosters, and carry over master schedules into S.Y. {profile.academicYear || "2026-2027"}.
-              </p>
-            </div>
-          </div>
+      {/* TAB 3: ACADEMIC YEARS, ARCHIVES & BACKUP */}
+      {(activeSubTab === "academic_years" || activeSubTab === "academic_policies" || activeSubTab === "terms" || activeSubTab === "rollover" || activeSubTab === "calendar") && (() => {
+        const currentAcademicYear = validateAcademicYearLabel(profile.academicYear).valid
+          ? profile.academicYear
+          : "2026-2027";
+        const termOptions = getActiveTermOptions(currentAcademicYear, profile.offeredLevels);
+        const storedTermVal = profile.activeTerm || profile.shsActiveTerm || termOptions[0]?.value;
+        const selectedTermOption =
+          termOptions.find(
+            (opt) =>
+              opt.value === storedTermVal ||
+              opt.legacyMatch === storedTermVal ||
+              opt.altLegacyMatch === storedTermVal
+          ) || termOptions[0];
+        const isJhsOnlyMode = profile.offeredLevels === "jhs_only";
+        const isShsOnlyMode = profile.offeredLevels === "shs_only";
+        const jhsRegCfg = configs.jhs?.sessions?.regular || {};
+        const jhsShortCfg = configs.jhs?.sessions?.shortened || {};
 
-          {/* CARD 1: ACTIVE ADMINISTRATIVE SCHOOL YEAR */}
+        const liveSnapshot = buildLiveSchoolYearSnapshot({
+          academicYear: currentAcademicYear,
+          offeredLevels: profile.offeredLevels || "both",
+          schoolName: profile.schoolName || "Diadi National High School",
+          profileOverride: profile,
+          configsOverride: configs,
+        });
+
+        const includeJhsLive = !isShsOnlyMode;
+        const includeShsLive = !isJhsOnlyMode;
+        const liveSectionsCount =
+          (includeJhsLive ? (liveSnapshot.jhs?.sectionCount || 0) : 0) +
+          (includeShsLive ? (liveSnapshot.shs?.sectionCount || 0) : 0);
+        const liveThemesList = [
+          ...(includeJhsLive ? Object.values(liveSnapshot.jhs?.sectionThemesByGrade || {}).map((t) => `G${t.grade}: ${t.theme}`) : []),
+          ...(includeShsLive ? Object.values(liveSnapshot.shs?.sectionThemesByGrade || {}).map((t) => `G${t.grade}: ${t.theme}`) : []),
+        ];
+        const liveSubjectsCount =
+          (includeJhsLive ? (liveSnapshot.jhs?.subjectCount || 0) : 0) +
+          (includeShsLive ? (liveSnapshot.shs?.subjectCount || 0) : 0);
+        const liveFacultyCount =
+          (includeJhsLive ? (liveSnapshot.jhs?.facultyCount || 0) : 0) +
+          (includeShsLive ? (liveSnapshot.shs?.facultyCount || 0) : 0);
+        const liveAdvisersCount =
+          (includeJhsLive ? (liveSnapshot.jhs?.ancillarySummary?.advisersCount || 0) : 0) +
+          (includeShsLive ? (liveSnapshot.shs?.ancillarySummary?.advisersCount || 0) : 0);
+        const liveCoordsCount =
+          (includeJhsLive ? (liveSnapshot.jhs?.ancillarySummary?.coordinatorsCount || 0) : 0) +
+          (includeShsLive ? (liveSnapshot.shs?.ancillarySummary?.coordinatorsCount || 0) : 0);
+
+        let publishedData = {};
+        if (typeof window !== "undefined") {
+          try {
+            const rawPub = window.localStorage.getItem("turotugma_published_schedules");
+            if (rawPub) publishedData = JSON.parse(rawPub) || {};
+          } catch (e) {}
+        }
+        const jhsSched = publishedData.jhs;
+        const shsSched = publishedData["shs-first"] || publishedData.shs;
+
+        return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+          {/* CARD 1: ACTIVE OPERATIONAL SCHOOL YEAR & LIVE RECORDS */}
           <div
             style={{
-              background: "#3B4197",
+              background: "#ffffff",
+              border: "1px solid #e3e7ef",
               borderRadius: 14,
-              padding: "22px 26px",
-              color: "#ffffff",
-              boxShadow: "0 8px 24px rgba(59, 65, 151, 0.22)",
-              display: "flex",
-              flexDirection: "column",
-              gap: 16,
+              overflow: "hidden",
+              boxShadow: "0 2px 10px rgba(15, 23, 42, 0.03)",
             }}
           >
-            <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: 16 }}>
-              <div style={{ flex: "1 1 380px" }}>
-                <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: "#c7d2fe" }}>
-                  Active Operational School Year
+            {/* Calm Mistake-Proof Header Bar */}
+            <div
+              style={{
+                padding: "16px 22px",
+                background: "#f8fafc",
+                borderBottom: "1px solid #e3e7ef",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 14,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: "#64748b" }}>
+                  Active School Year
                 </div>
-                <div style={{ fontSize: 32, fontWeight: 900, letterSpacing: "0.02em", margin: "4px 0 0", color: "#ffffff" }}>
-                  S.Y. {validateAcademicYearLabel(profile.academicYear).valid ? profile.academicYear : "2026-2027"}
-                </div>
-                <p style={{ margin: "6px 0 0", fontSize: 13, color: "#e0e7ff" }}>
-                  Active operational calendar governing Junior High School (Grades 7–10) and Senior High School (Grades 11–12) section schedules, teacher workloads, and published master timetables.
-                </p>
-              </div>
-
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-end", flexShrink: 0 }}>
-                <span style={{ fontSize: 11, fontWeight: 800, background: "rgba(255,255,255,0.18)", border: "1px solid rgba(255,255,255,0.3)", padding: "4px 12px", borderRadius: 999, color: "#ffffff", whiteSpace: "nowrap" }}>
-                  Current Operational Year
-                </span>
-                <span style={{ fontSize: 11, fontWeight: 700, background: "#16a34a", padding: "4px 12px", borderRadius: 999, color: "#ffffff", whiteSpace: "nowrap" }}>
-                  Active School-Wide Term: {profile.activeTerm || profile.shsActiveTerm || "Term 1"} (Aug 24 – Nov 20, 2026)
-                </span>
-              </div>
-            </div>
-
-            {/* Direct fields within Hero Card */}
-            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 14, paddingTop: 14, borderTop: "1px solid rgba(255,255,255,0.2)" }}>
-              <div style={{ flex: "1 1 220px", minWidth: 210 }}>
-                <label style={{ fontSize: 11, fontWeight: 700, color: "#e0e7ff", display: "block", marginBottom: 6 }}>
-                  Active Academic Year Label (YYYY-YYYY)
-                </label>
-                <input
-                  type="text"
-                  maxLength={9}
-                  value={academicYearInput}
-                  onChange={(e) => setAcademicYearInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && activeYearValidation.valid) {
-                      handleSaveProfile();
-                    }
-                  }}
-                  style={{
-                    width: "100%",
-                    height: 44,
-                    padding: "0 14px",
-                    borderRadius: 8,
-                    border: !activeYearValidation.valid ? "2px solid #fca5a5" : "1px solid rgba(255,255,255,0.32)",
-                    background: !activeYearValidation.valid ? "rgba(220, 38, 38, 0.25)" : "rgba(255,255,255,0.14)",
-                    color: "#ffffff",
-                    fontSize: 14,
-                    fontWeight: 700,
-                    boxSizing: "border-box",
-                  }}
-                  placeholder="e.g. 2026-2027"
-                />
-                {!activeYearValidation.valid && (
-                  <div
-                    style={{
-                      marginTop: 6,
-                      padding: "6px 10px",
-                      borderRadius: 6,
-                      background: "#fef2f2",
-                      border: "1px solid #fecaca",
-                      color: "#991b1b",
-                      fontSize: 11,
-                      fontWeight: 700,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 8,
-                    }}
-                  >
-                    <span>{activeYearValidation.error}</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 4 }}>
+                  <h2 style={{ margin: 0, fontSize: 24, fontWeight: 800, color: "#1f2c6f", letterSpacing: "-0.01em" }}>
+                    S.Y. {currentAcademicYear}
+                  </h2>
+                  {!isJhsOnlyMode && selectedTermOption?.label ? (
+                    <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 10px", borderRadius: 999, background: "#eef2ff", color: "#24326d", border: "1px solid #c7d2fe" }}>
+                      {selectedTermOption.label}
+                    </span>
+                  ) : null}
+                  {!isEditingActiveYearLabel ? (
                     <button
                       type="button"
-                      onClick={() => setAcademicYearInput(activeYearValidation.expected || profile.academicYear || "2026-2027")}
+                      onClick={() => {
+                        setAcademicYearInput(currentAcademicYear);
+                        setIsEditingActiveYearLabel(true);
+                      }}
+                      title="Only use to fix a typo in the current School Year label. Use Rollover to advance to next year."
                       style={{
-                        padding: "3px 8px",
-                        borderRadius: 4,
-                        border: "1px solid #dc2626",
-                        background: "#dc2626",
-                        color: "#ffffff",
-                        fontSize: 10.5,
-                        fontWeight: 800,
+                        background: "transparent",
+                        border: "none",
+                        padding: 0,
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        color: "#64748b",
+                        textDecoration: "underline",
                         cursor: "pointer",
-                        whiteSpace: "nowrap",
                       }}
                     >
-                      Fix → {activeYearValidation.expected || "2026-2027"}
+                      Correct S.Y. label
                     </button>
+                  ) : null}
+                </div>
+                <p style={{ margin: "4px 0 0", fontSize: 12.5, color: "#64748b" }}>
+                  Full-year master schedule and institutional datasets for the current school year.
+                </p>
+
+                {isEditingActiveYearLabel && (
+                  <div style={{ marginTop: 10, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                    <input
+                      type="text"
+                      maxLength={9}
+                      value={academicYearInput}
+                      onChange={(e) => setAcademicYearInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && activeYearValidation.valid) {
+                          handleSaveProfile();
+                          setIsEditingActiveYearLabel(false);
+                        }
+                      }}
+                      style={{
+                        width: 130,
+                        height: 34,
+                        padding: "0 10px",
+                        borderRadius: 6,
+                        border: !activeYearValidation.valid ? "1.5px solid #dc2626" : "1px solid #cbd5e1",
+                        background: !activeYearValidation.valid ? "#fef2f2" : "#ffffff",
+                        color: "#0f172a",
+                        fontSize: 13,
+                        fontWeight: 700,
+                        boxSizing: "border-box",
+                      }}
+                      placeholder="YYYY-YYYY"
+                    />
+                    <button
+                      type="button"
+                      disabled={!activeYearValidation.valid}
+                      onClick={() => {
+                        if (!activeYearValidation.valid) return;
+                        handleSaveProfile();
+                        setIsEditingActiveYearLabel(false);
+                      }}
+                      style={{
+                        height: 34,
+                        padding: "0 12px",
+                        borderRadius: 6,
+                        border: "none",
+                        background: "#1f2c6f",
+                        color: "#ffffff",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: !activeYearValidation.valid ? "not-allowed" : "pointer",
+                        opacity: !activeYearValidation.valid ? 0.55 : 1,
+                      }}
+                    >
+                      Save Label
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAcademicYearInput(currentAcademicYear);
+                        setIsEditingActiveYearLabel(false);
+                      }}
+                      style={{
+                        height: 34,
+                        padding: "0 10px",
+                        borderRadius: 6,
+                        border: "1px solid #cbd5e1",
+                        background: "#ffffff",
+                        color: "#475569",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    {!activeYearValidation.valid && (
+                      <span style={{ fontSize: 11, fontWeight: 700, color: "#991b1b" }}>
+                        {activeYearValidation.error}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
 
-              <div style={{ flex: "1 1 230px", minWidth: 220 }}>
-                <label style={{ fontSize: 11, fontWeight: 700, color: "#e0e7ff", display: "block", marginBottom: 6 }}>
-                  Active Operational Term
-                </label>
-                <select
-                  value={profile.activeTerm || profile.shsActiveTerm || "Term 1"}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setProfile((prev) => ({
-                      ...prev,
-                      activeTerm: val,
-                      shsActiveTerm: val,
-                      jhsTerm: val,
-                    }));
-                  }}
-                  style={{
-                    width: "100%",
-                    height: 44,
-                    padding: "0 14px",
-                    borderRadius: 8,
-                    border: "1px solid rgba(255,255,255,0.32)",
-                    background: "rgba(255,255,255,0.14)",
-                    color: "#ffffff",
-                    fontSize: 14,
-                    fontWeight: 700,
-                    boxSizing: "border-box",
-                  }}
-                >
-                  <option value="Term 1" style={{ background: "#3B4197", color: "#ffffff" }}>Term 1 (Aug 24 – Nov 20, 2026)</option>
-                  <option value="Term 2" style={{ background: "#3B4197", color: "#ffffff" }}>Term 2 (Nov 23, 2026 – Feb 26, 2027)</option>
-                  <option value="Term 3" style={{ background: "#3B4197", color: "#ffffff" }}>Term 3 (Mar 01, 2027 – Jun 04, 2027)</option>
-                </select>
-              </div>
-
-              <div style={{ display: "flex", alignItems: "center", gap: 10, paddingTop: 22, flexShrink: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <button
                   type="button"
-                  disabled={!activeYearValidation.valid}
-                  onClick={handleSaveProfile}
+                  onClick={handleInspectLiveActiveYear}
                   style={{
-                    height: 44,
-                    padding: "0 18px",
+                    height: 38,
+                    padding: "0 14px",
                     borderRadius: 8,
-                    border: "1px solid rgba(255,255,255,0.4)",
-                    background: !activeYearValidation.valid ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.16)",
-                    color: "#ffffff",
+                    border: "1px solid #cbd5e1",
+                    background: "#ffffff",
+                    color: "#1f2c6f",
                     fontSize: 12.5,
-                    fontWeight: 800,
-                    cursor: !activeYearValidation.valid ? "not-allowed" : "pointer",
-                    opacity: !activeYearValidation.valid ? 0.55 : 1,
+                    fontWeight: 700,
+                    cursor: "pointer",
                     whiteSpace: "nowrap",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
                   }}
                 >
-                  Save Label / Term
+                  Inspect Active Data
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSnapshotCurrentYear}
+                  title="Save a non-destructive backup checkpoint of the active school year into Historical Archives"
+                  style={{
+                    height: 38,
+                    padding: "0 14px",
+                    borderRadius: 8,
+                    border: "1px solid #bbf7d0",
+                    background: "#f0fdf4",
+                    color: "#166534",
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  Save Checkpoint
                 </button>
                 <button
                   type="button"
                   onClick={handleOpenNewYearModal}
+                  title="Safely archive the completed school year and transition to the next school year"
                   style={{
-                    height: 44,
-                    padding: "0 20px",
+                    height: 38,
+                    padding: "0 16px",
                     borderRadius: 8,
                     border: "none",
-                    background: "#ffffff",
-                    color: "#3B4197",
+                    background: "#1f2c6f",
+                    color: "#ffffff",
                     fontSize: 12.5,
-                    fontWeight: 800,
+                    fontWeight: 700,
                     cursor: "pointer",
-                    boxShadow: "0 4px 12px rgba(0,0,0,0.18)",
                     whiteSpace: "nowrap",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 6,
                   }}
                 >
-                  <span>Start Next School Year / Rollover</span>
-                  <span style={{ fontSize: 14, lineHeight: 1 }}>→</span>
+                  Start Next S.Y. / Rollover →
                 </button>
               </div>
             </div>
-          </div>
 
-          {/* MOST RECENT PUBLISHED SCHEDULES SHOWCASE */}
-          <div style={{ background: "#ffffff", border: "1px solid #e3e7ef", borderRadius: 14, padding: "20px 24px", boxShadow: "0 2px 10px rgba(15,23,42,0.03)" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, flexWrap: "wrap", gap: 10 }}>
+            {/* Body: Optional SHS Term Control + Live Per-Year Recorded Datasets */}
+            <div style={{ padding: "18px 22px", display: "flex", flexDirection: "column", gap: 16 }}>
+              {!isJhsOnlyMode && (
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", gap: 10, paddingBottom: 14, borderBottom: "1px solid #eef2f8" }}>
+                  <div style={{ flex: "1 1 260px", maxWidth: 360 }}>
+                    <label style={{ fontSize: 11.5, fontWeight: 700, color: "#475569", display: "block", marginBottom: 5 }}>
+                      Active Operational Term (DepEd DO 009, s. 2026)
+                    </label>
+                    <select
+                      value={selectedTermOption?.value || ""}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setProfile((prev) => ({
+                          ...prev,
+                          activeTerm: val,
+                          shsActiveTerm: val,
+                          jhsTerm: val,
+                        }));
+                      }}
+                      style={{
+                        width: "100%",
+                        height: 38,
+                        padding: "0 12px",
+                        borderRadius: 8,
+                        border: "1px solid #cbd5e1",
+                        background: "#ffffff",
+                        color: "#0f172a",
+                        fontSize: 13,
+                        fontWeight: 600,
+                        boxSizing: "border-box",
+                      }}
+                    >
+                      {termOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!activeYearValidation.valid}
+                    onClick={handleSaveProfile}
+                    style={{
+                      height: 38,
+                      padding: "0 14px",
+                      borderRadius: 8,
+                      border: "1px solid #cbd5e1",
+                      background: "#ffffff",
+                      color: "#1f2c6f",
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Save Term
+                  </button>
+                </div>
+              )}
+
+              {/* Live Per-Year Operational Data Summary */}
               <div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <h3 style={{ margin: 0, color: "#1f2c6f", fontSize: 16.5, fontWeight: 800 }}>
-                    Most Recent Published Schedules (Active S.Y. {profile.academicYear || "2026-2027"})
-                  </h3>
-                  <span style={{ fontSize: 10.5, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: "#dcfce7", color: "#166534" }}>
-                    Active Operation
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>
+                    Active S.Y. {currentAcademicYear} Recorded Datasets
+                  </span>
+                  <span style={{ fontSize: 11.5, color: "#64748b" }}>
+                    Changes here sync to <strong>Archives</strong> when you click <strong>Save Checkpoint</strong> or <strong>Rollover</strong>.
                   </span>
                 </div>
-                <p style={{ margin: "3px 0 0", color: "#64748b", fontSize: 12.5 }}>
-                  Permanent master timetables published for Junior High School and Senior High School. Scheds are preserved across terms and can be restored from archives.
-                </p>
-              </div>
-            </div>
 
-            {(() => {
-              let publishedData = {};
-              if (typeof window !== "undefined") {
-                try {
-                  const raw = window.localStorage.getItem("turotugma_published_schedules");
-                  if (raw) publishedData = JSON.parse(raw);
-                } catch (e) {}
-              }
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))", gap: 10 }}>
+                  <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Sections & Themes</div>
+                    <div style={{ fontSize: 16, fontWeight: 800, color: "#1f2c6f", marginTop: 2 }}>{liveSectionsCount} Sections</div>
+                    <div style={{ fontSize: 11, color: "#64748b", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {liveThemesList.length > 0 ? liveThemesList.join(" • ") : "No naming themes set"}
+                    </div>
+                  </div>
 
-              const jhsSched = publishedData.jhs;
-              const shsSched = publishedData["shs-first"] || publishedData.shs;
+                  <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Subjects Catalog</div>
+                    <div style={{ fontSize: 16, fontWeight: 800, color: "#1f2c6f", marginTop: 2 }}>{liveSubjectsCount} Subjects</div>
+                    <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                      {Object.entries(liveSnapshot.jhs?.analytics?.subjectTypeCounts || {})
+                        .map(([k, v]) => `${v} ${k}`)
+                        .slice(0, 2)
+                        .join(" • ") || "Curriculum catalog"}
+                    </div>
+                  </div>
 
-              return (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 14 }}>
-                  {/* JHS Published Sched Card */}
-                  {profile.offeredLevels !== "shs_only" && (
-                    <div style={{ background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: 10, padding: 16 }}>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-                        <span style={{ fontSize: 14, fontWeight: 800, color: "#1e40af" }}>
-                          Junior High School (JHS) Schedule
-                        </span>
-                        <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: jhsSched ? "#dcfce7" : "#fef3c7", color: jhsSched ? "#166534" : "#92400e" }}>
-                          {jhsSched ? "PUBLISHED & ACTIVE" : "Draft In-Progress"}
-                        </span>
-                      </div>
+                  <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Faculty Roster</div>
+                    <div style={{ fontSize: 16, fontWeight: 800, color: "#1f2c6f", marginTop: 2 }}>{liveFacultyCount} Teachers</div>
+                    <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                      {Object.keys(liveSnapshot.jhs?.analytics?.deptCounts || {}).length || 0} Subject Majors
+                    </div>
+                  </div>
 
-                      <div style={{ fontSize: 12, color: "#475569", marginBottom: 10 }}>
-                        {jhsSched
-                          ? `Published: ${jhsSched.publishedAt ? new Date(jhsSched.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "Active"} • 8 Periods/Day (60m) • S.Y. ${profile.academicYear || "2026-2027"}`
-                          : "No published schedule yet for JHS. Generate and publish in Schedule Generator or restore from archives."}
-                      </div>
+                  <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Ancillaries & Advisers</div>
+                    <div style={{ fontSize: 16, fontWeight: 800, color: "#92400e", marginTop: 2 }}>{liveAdvisersCount + liveCoordsCount} Roles</div>
+                    <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                      {liveAdvisersCount} Advisers • {liveCoordsCount} Coordinators
+                    </div>
+                  </div>
 
-                      <div style={{ display: "flex", gap: 8 }}>
+                  <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Bell Configuration</div>
+                    <div style={{ fontSize: 15, fontWeight: 800, color: "#1e293b", marginTop: 2 }}>
+                      {jhsRegCfg.duration || 60}m Reg / {jhsShortCfg.duration || 45}m Fri
+                    </div>
+                    <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                      {configs.jhs?.schoolStartTime || "07:30"} – {configs.jhs?.schoolEndTime || "16:50"} • {jhsRegCfg.manualPeriodCount || 8} periods
+                    </div>
+                  </div>
+
+                  <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Published & Signatories</div>
+                    <div style={{ fontSize: 15, fontWeight: 800, color: (jhsSched || shsSched) ? "#166534" : "#92400e", marginTop: 2 }}>
+                      {jhsSched && shsSched ? "JHS & SHS Published" : jhsSched ? "JHS Published" : shsSched ? "SHS Published" : "No Published Sched"}
+                    </div>
+                    <div style={{ fontSize: 11, color: "#64748b", marginTop: 2, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                      <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        Head: {profile.schoolHeadName || "Not set"}
+                      </span>
+                      {(jhsSched || shsSched) && (
                         <button
                           type="button"
                           onClick={() => {
                             if (typeof window !== "undefined") {
-                              window.location.href = "/dashboard?tab=time-tables&level=jhs";
+                              window.location.href = `/dashboard?tab=time-tables&level=${jhsSched ? "jhs" : "shs"}`;
                             }
                           }}
                           style={{
-                            padding: "6px 14px",
+                            background: "transparent",
+                            border: "none",
+                            padding: 0,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            color: "#1f2c6f",
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                            flexShrink: 0,
+                          }}
+                        >
+                          View Timetable →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* CARD 2: PREVIOUS SCHOOL YEARS REGISTRY */}
+          {(() => {
+            const sortedYears = [...historicalYears].sort((a, b) =>
+              String(b?.academicYear || b?.yearId || "").localeCompare(String(a?.academicYear || a?.yearId || ""))
+            );
+            const normalizedQuery = archiveSearchQuery.trim().toLowerCase();
+            const includeJhs = profile.offeredLevels !== "shs_only";
+            const includeShs = profile.offeredLevels !== "jhs_only";
+
+            const filteredYears = sortedYears.filter((hYear) => {
+              const isImported = Boolean(hYear.isImportedBackup);
+              const isSchool = Boolean(hYear.isLiveSnapshot) && !isImported;
+              const isSample = !isSchool && !isImported;
+
+              if (archiveTypeFilter === "school" && !isSchool) return false;
+              if (archiveTypeFilter === "imported" && !isImported) return false;
+              if (archiveTypeFilter === "sample" && !isSample) return false;
+
+              if (!normalizedQuery) return true;
+              const themesText = [
+                ...(includeJhs ? Object.values(hYear.jhs?.sectionThemesByGrade || {}).map((t) => `G${t.grade} ${t.theme}`) : []),
+                ...(includeShs ? Object.values(hYear.shs?.sectionThemesByGrade || {}).map((t) => `G${t.grade} ${t.theme}`) : []),
+              ].join(" ");
+              const searchable = `${hYear.academicYear || ""} ${hYear.label || ""} ${hYear.description || ""} ${hYear.dateRange || ""} ${themesText}`.toLowerCase();
+              return searchable.includes(normalizedQuery);
+            });
+
+            const pageSize = archiveViewMode === "table" ? 10 : 6;
+            const totalFiltered = filteredYears.length;
+            const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
+            const safePage = Math.min(Math.max(1, archivePage), totalPages);
+            const pageStart = (safePage - 1) * pageSize;
+            const pagedYears = filteredYears.slice(pageStart, pageStart + pageSize);
+
+            const getStatusBadgeMeta = (hYear) => {
+              if (hYear.isImportedBackup) {
+                return { text: "Imported", bg: "#e0e7ff", color: "#3730a3" };
+              }
+              if (hYear.isSeedReference || (!hYear.isLiveSnapshot && !hYear.isImportedBackup)) {
+                return { text: "Sample Data", bg: "#f1f5f9", color: "#475569" };
+              }
+              if ((hYear.academicYear || hYear.yearId) === currentAcademicYear) {
+                return { text: "Current Checkpoint", bg: "#dcfce7", color: "#166534" };
+              }
+              return { text: "Archived", bg: "#e0f2fe", color: "#075985" };
+            };
+
+            const formatCardDescription = (hYear) => {
+              let desc = String(hYear.description || "").trim();
+              if (isJhsOnlyMode) {
+                desc = desc
+                  .replace(/\s*Strengthened SHS strands,?\s*/gi, " ")
+                  .replace(/;\s*SHS offered[^.]*\./gi, ".")
+                  .replace(/\s{2,}/g, " ")
+                  .trim();
+              }
+              const cleanDateRange = String(hYear.dateRange || "").trim();
+              const yearToken = String(hYear.academicYear || hYear.yearId || "");
+              // Remove duplicated S.Y. prefix if dateRange or description repeats it
+              desc = desc.replace(new RegExp(`^Operational snapshot for\\s*S\\.Y\\.\\s*${yearToken}\\s*at\\s*`, "i"), "Recorded datasets at ");
+              if (
+                cleanDateRange &&
+                !/^S\.Y\.\s*\d{4}/i.test(cleanDateRange) &&
+                !desc.toLowerCase().includes(cleanDateRange.toLowerCase())
+              ) {
+                return `${cleanDateRange} • ${desc}`;
+              }
+              return desc || cleanDateRange || `Academic year records for S.Y. ${yearToken}`;
+            };
+
+            return (
+              <div style={{ background: "#ffffff", border: "1px solid #e3e7ef", borderRadius: 14, padding: 22, boxShadow: "0 2px 10px rgba(15,23,42,0.03)" }}>
+                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: 12, marginBottom: 14 }}>
+                  <div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 4 }}>
+                      <h3 style={{ margin: 0, color: "#1f2c6f", fontSize: 17, fontWeight: 800 }}>
+                        Previous School Years Registry ({profile.schoolName ? `${profile.schoolName} Archives` : "School Archives"})
+                      </h3>
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 999, background: "#eef2ff", color: "#3730a3", border: "1px solid #c7d2fe" }}>
+                        {historicalYears.length} {historicalYears.length === 1 ? "Year" : "Years"} Stored
+                      </span>
+                    </div>
+                    <p style={{ margin: 0, color: "#64748b", fontSize: 12.5 }}>
+                      Per-school-year snapshots stored in MySQL and loaded on demand so 40+ years stay fast without exceeding browser storage.
+                    </p>
+                  </div>
+
+                  {/* Search, Filter & View Controls */}
+                  {historicalYears.length > 0 && (
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <input
+                        type="text"
+                        value={archiveSearchQuery}
+                        onChange={(e) => setArchiveSearchQuery(e.target.value)}
+                        placeholder="Search S.Y. or theme..."
+                        style={{
+                          height: 34,
+                          padding: "0 10px",
+                          borderRadius: 7,
+                          border: "1px solid #cbd5e1",
+                          fontSize: 12,
+                          color: "#1e293b",
+                          minWidth: 170,
+                          background: "#ffffff",
+                        }}
+                      />
+                      <select
+                        value={archiveTypeFilter}
+                        onChange={(e) => setArchiveTypeFilter(e.target.value)}
+                        style={{
+                          height: 34,
+                          padding: "0 10px",
+                          borderRadius: 7,
+                          border: "1px solid #cbd5e1",
+                          fontSize: 12,
+                          fontWeight: 600,
+                          color: "#334155",
+                          background: "#ffffff",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <option value="all">All Types ({historicalYears.length})</option>
+                        <option value="school">School Archives</option>
+                        <option value="imported">Imported</option>
+                        <option value="sample">Sample Data</option>
+                      </select>
+                      <div style={{ display: "inline-flex", border: "1px solid #cbd5e1", borderRadius: 7, overflow: "hidden", background: "#f8fafc" }}>
+                        <button
+                          type="button"
+                          onClick={() => setArchiveViewMode("cards")}
+                          style={{
+                            height: 32,
+                            padding: "0 10px",
+                            border: "none",
+                            background: archiveViewMode === "cards" ? "#1f2c6f" : "transparent",
+                            color: archiveViewMode === "cards" ? "#ffffff" : "#475569",
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Cards
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setArchiveViewMode("table")}
+                          style={{
+                            height: 32,
+                            padding: "0 10px",
+                            border: "none",
+                            background: archiveViewMode === "table" ? "#1f2c6f" : "transparent",
+                            color: archiveViewMode === "table" ? "#ffffff" : "#475569",
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Table
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {historicalYears.length === 0 ? (
+                  <div style={{ padding: "24px 20px", borderRadius: 10, border: "1px dashed #cbd5e1", background: "#f8fafc", textAlign: "center", fontSize: 13, color: "#64748b" }}>
+                    No archived school years stored yet. Click <strong>Save Checkpoint</strong> above or import a School Year JSON below.
+                  </div>
+                ) : totalFiltered === 0 ? (
+                  <div style={{ padding: "22px 20px", borderRadius: 10, border: "1px dashed #cbd5e1", background: "#f8fafc", textAlign: "center", fontSize: 13, color: "#64748b" }}>
+                    No archived school years match &ldquo;{archiveSearchQuery}&rdquo;.{" "}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setArchiveSearchQuery("");
+                        setArchiveTypeFilter("all");
+                      }}
+                      style={{ background: "transparent", border: "none", color: "#1f2c6f", fontWeight: 700, cursor: "pointer", textDecoration: "underline" }}
+                    >
+                      Clear filters
+                    </button>
+                  </div>
+                ) : archiveViewMode === "table" ? (
+                  <div style={{ overflowX: "auto", border: "1px solid #e2e8f0", borderRadius: 10 }}>
+                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                      <thead>
+                        <tr style={{ background: "#f8fafc", textAlign: "left", color: "#475569", borderBottom: "1px solid #e2e8f0" }}>
+                          <th style={{ padding: "10px 12px" }}>School Year</th>
+                          <th style={{ padding: "10px 12px" }}>Status</th>
+                          <th style={{ padding: "10px 12px" }}>Sections</th>
+                          <th style={{ padding: "10px 12px" }}>Subjects</th>
+                          <th style={{ padding: "10px 12px" }}>Faculty</th>
+                          <th style={{ padding: "10px 12px" }}>Advisers &amp; Roles</th>
+                          <th style={{ padding: "10px 12px" }}>Timetable</th>
+                          <th style={{ padding: "10px 12px", textAlign: "right" }}>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pagedYears.map((hYear) => {
+                          const yId = hYear.yearId || hYear.academicYear;
+                          const badge = getStatusBadgeMeta(hYear);
+                          const jhsAnc = (hYear.jhs?.ancillarySummary?.advisersCount || 0) + (hYear.jhs?.ancillarySummary?.coordinatorsCount || 0);
+                          const shsAnc = (hYear.shs?.ancillarySummary?.advisersCount || 0) + (hYear.shs?.ancillarySummary?.coordinatorsCount || 0);
+                          const shownSections = (includeJhs ? (hYear.jhs?.sectionCount || 0) : 0) + (includeShs ? (hYear.shs?.sectionCount || 0) : 0);
+                          const shownSubjects = (includeJhs ? (hYear.jhs?.subjectCount || 0) : 0) + (includeShs ? (hYear.shs?.subjectCount || 0) : 0);
+                          const shownFaculty = (includeJhs ? (hYear.jhs?.facultyCount || 0) : 0) + (includeShs ? (hYear.shs?.facultyCount || 0) : 0);
+                          const shownAdvisers = (includeJhs ? (hYear.jhs?.ancillarySummary?.advisersCount || 0) : 0) + (includeShs ? (hYear.shs?.ancillarySummary?.advisersCount || 0) : 0);
+                          const shownCoords = (includeJhs ? (hYear.jhs?.ancillarySummary?.coordinatorsCount || 0) : 0) + (includeShs ? (hYear.shs?.ancillarySummary?.coordinatorsCount || 0) : 0);
+                          const shownAncillaries = (includeJhs ? jhsAnc : 0) + (includeShs ? shsAnc : 0);
+                          const shownSchedulesCount =
+                            (includeJhs && (hYear.jhs?.publishedSchedule || hYear.jhs?.hasPublishedSchedule) ? 1 : 0) +
+                            (includeShs && (hYear.shs?.publishedSchedule || hYear.shs?.hasPublishedSchedule) ? 1 : 0);
+                          const isConfirmingDelete = deletingArchiveId === yId;
+                          const isBusy = loadingArchiveYearId === yId;
+
+                          return (
+                            <tr key={yId} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                              <td style={{ padding: "10px 12px", fontWeight: 800, color: "#1f2c6f", whiteSpace: "nowrap" }}>
+                                {hYear.label}
+                              </td>
+                              <td style={{ padding: "10px 12px" }}>
+                                <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: badge.bg, color: badge.color, whiteSpace: "nowrap" }}>
+                                  {badge.text}
+                                </span>
+                              </td>
+                              <td style={{ padding: "10px 12px", fontWeight: 700, color: "#1e293b" }}>{shownSections}</td>
+                              <td style={{ padding: "10px 12px", fontWeight: 700, color: "#1f2c6f" }}>{shownSubjects}</td>
+                              <td style={{ padding: "10px 12px", fontWeight: 700, color: "#1e293b" }}>{shownFaculty}</td>
+                              <td style={{ padding: "10px 12px", color: "#475569", whiteSpace: "nowrap" }}>
+                                {shownAdvisers} Adv • {shownCoords} Coord ({shownAncillaries})
+                              </td>
+                              <td style={{ padding: "10px 12px", fontWeight: 700, color: shownSchedulesCount > 0 ? "#166534" : "#64748b", whiteSpace: "nowrap" }}>
+                                {shownSchedulesCount > 0 ? `${shownSchedulesCount} Published` : "None"}
+                              </td>
+                              <td style={{ padding: "10px 12px", textAlign: "right", whiteSpace: "nowrap" }}>
+                                <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => openArchiveAction(hYear, "inspect")}
+                                    style={{ padding: "4px 9px", borderRadius: 5, border: "1px solid #c7d2fe", background: "#ffffff", color: "#1f2c6f", fontSize: 11, fontWeight: 700, cursor: isBusy ? "wait" : "pointer" }}
+                                  >
+                                    {isBusy ? "Loading..." : "Inspect"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => openArchiveAction(hYear, "reuse")}
+                                    style={{ padding: "4px 9px", borderRadius: 5, border: "none", background: "#1f2c6f", color: "#ffffff", fontSize: 11, fontWeight: 700, cursor: isBusy ? "wait" : "pointer" }}
+                                  >
+                                    Reuse
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => openArchiveAction(hYear, "export")}
+                                    style={{ padding: "4px 8px", borderRadius: 5, border: "1px solid #cbd5e1", background: "#ffffff", color: "#475569", fontSize: 11, fontWeight: 600, cursor: isBusy ? "wait" : "pointer" }}
+                                  >
+                                    JSON
+                                  </button>
+                                  {!isConfirmingDelete ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setDeletingArchiveId(yId)}
+                                      style={{ padding: "4px 8px", borderRadius: 5, border: "1px solid #fecaca", background: "#ffffff", color: "#b91c1c", fontSize: 11, fontWeight: 600, cursor: "pointer" }}
+                                    >
+                                      Delete
+                                    </button>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteArchive(yId)}
+                                        style={{ padding: "4px 8px", borderRadius: 5, border: "none", background: "#dc2626", color: "#ffffff", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+                                      >
+                                        Confirm
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setDeletingArchiveId(null)}
+                                        style={{ padding: "4px 8px", borderRadius: 5, border: "1px solid #cbd5e1", background: "#ffffff", color: "#475569", fontSize: 11, fontWeight: 600, cursor: "pointer" }}
+                                      >
+                                        Cancel
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 16 }}>
+                  {pagedYears.map((hYear) => {
+                    const yId = hYear.yearId || hYear.academicYear;
+                    const jhsThemesList = Object.values(hYear.jhs?.sectionThemesByGrade || {}).map((t) => `G${t.grade}: ${t.theme}`);
+                    const shsThemesList = Object.values(hYear.shs?.sectionThemesByGrade || {}).map((t) => `G${t.grade}: ${t.theme}`);
+                    const allThemesSummary = [
+                      ...(includeJhs ? jhsThemesList : []),
+                      ...(includeShs ? shsThemesList : []),
+                    ].join(" • ") || "Custom Naming Themes";
+
+                    const jhsAncCount = (hYear.jhs?.ancillarySummary?.advisersCount || 0) + (hYear.jhs?.ancillarySummary?.coordinatorsCount || 0);
+                    const shsAncCount = (hYear.shs?.ancillarySummary?.advisersCount || 0) + (hYear.shs?.ancillarySummary?.coordinatorsCount || 0);
+
+                    const shownSections = (includeJhs ? (hYear.jhs?.sectionCount || 0) : 0) + (includeShs ? (hYear.shs?.sectionCount || 0) : 0);
+                    const shownSubjects = (includeJhs ? (hYear.jhs?.subjectCount || 0) : 0) + (includeShs ? (hYear.shs?.subjectCount || 0) : 0);
+                    const shownFaculty = (includeJhs ? (hYear.jhs?.facultyCount || 0) : 0) + (includeShs ? (hYear.shs?.facultyCount || 0) : 0);
+                    const shownAncillaries = (includeJhs ? jhsAncCount : 0) + (includeShs ? shsAncCount : 0);
+                    const shownThemesCount =
+                      (includeJhs ? Object.keys(hYear.jhs?.sectionThemesByGrade || {}).length : 0) +
+                      (includeShs ? Object.keys(hYear.shs?.sectionThemesByGrade || {}).length : 0);
+                    const shownSchedulesCount =
+                      (includeJhs && (hYear.jhs?.publishedSchedule || hYear.jhs?.hasPublishedSchedule) ? 1 : 0) +
+                      (includeShs && (hYear.shs?.publishedSchedule || hYear.shs?.hasPublishedSchedule) ? 1 : 0);
+
+                    const badge = getStatusBadgeMeta(hYear);
+                    const cleanDesc = formatCardDescription(hYear);
+                    const isConfirmingDelete = deletingArchiveId === yId;
+                    const isBusy = loadingArchiveYearId === yId;
+
+                    return (
+                    <div
+                      key={yId}
+                      style={{
+                        background: "#f8fafc",
+                        border: "1px solid #cbd5e1",
+                        borderRadius: 12,
+                        padding: 18,
+                        display: "flex",
+                        flexDirection: "column",
+                        justifyContent: "space-between",
+                        gap: 14,
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
+                          <span style={{ fontSize: 16, fontWeight: 800, color: "#1f2c6f" }}>
+                            {hYear.label}
+                          </span>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => openArchiveAction(hYear, "export")}
+                              title="Download offline JSON backup of this school year"
+                              style={{
+                                fontSize: 10.5,
+                                fontWeight: 700,
+                                padding: "2px 8px",
+                                borderRadius: 999,
+                                border: "1px solid #cbd5e1",
+                                background: "#ffffff",
+                                color: "#475569",
+                                cursor: isBusy ? "wait" : "pointer",
+                              }}
+                            >
+                              {isBusy ? "Loading..." : "Export JSON"}
+                            </button>
+                            {!isConfirmingDelete ? (
+                              <button
+                                type="button"
+                                onClick={() => setDeletingArchiveId(yId)}
+                                title="Remove this archive from the registry"
+                                style={{
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  padding: "2px 8px",
+                                  borderRadius: 999,
+                                  border: "1px solid #fecaca",
+                                  background: "#ffffff",
+                                  color: "#b91c1c",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Delete
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteArchive(yId)}
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: 700,
+                                    padding: "2px 8px",
+                                    borderRadius: 999,
+                                    border: "none",
+                                    background: "#dc2626",
+                                    color: "#ffffff",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletingArchiveId(null)}
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: 700,
+                                    padding: "2px 8px",
+                                    borderRadius: 999,
+                                    border: "1px solid #cbd5e1",
+                                    background: "#ffffff",
+                                    color: "#475569",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            )}
+                            <span
+                              style={{
+                                fontSize: 10.5,
+                                fontWeight: 700,
+                                padding: "2px 8px",
+                                borderRadius: 999,
+                                background: badge.bg,
+                                color: badge.color,
+                              }}
+                            >
+                              {badge.text}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div style={{ fontSize: 11.5, color: "#64748b", marginBottom: 10 }}>
+                          {cleanDesc}
+                        </div>
+
+                        {/* 6-Metric Archive Analytics Grid */}
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 7, marginBottom: 12 }}>
+                          <div style={{ background: "#ffffff", padding: "7px 8px", borderRadius: 8, border: "1px solid #e2e8f0", textAlign: "center" }}>
+                            <div style={{ fontSize: 9.5, fontWeight: 700, color: "#64748b" }}>SECTIONS</div>
+                            <div style={{ fontSize: 14, fontWeight: 800, color: "#1e293b" }}>{shownSections}</div>
+                          </div>
+                          <div style={{ background: "#ffffff", padding: "7px 8px", borderRadius: 8, border: "1px solid #e2e8f0", textAlign: "center" }}>
+                            <div style={{ fontSize: 9.5, fontWeight: 700, color: "#64748b" }}>SUBJECTS</div>
+                            <div style={{ fontSize: 14, fontWeight: 800, color: "#1f2c6f" }}>{shownSubjects}</div>
+                          </div>
+                          <div style={{ background: "#ffffff", padding: "7px 8px", borderRadius: 8, border: "1px solid #e2e8f0", textAlign: "center" }}>
+                            <div style={{ fontSize: 9.5, fontWeight: 700, color: "#64748b" }}>FACULTY</div>
+                            <div style={{ fontSize: 14, fontWeight: 800, color: "#1e293b" }}>{shownFaculty}</div>
+                          </div>
+                          <div style={{ background: "#ffffff", padding: "7px 8px", borderRadius: 8, border: "1px solid #e2e8f0", textAlign: "center" }}>
+                            <div style={{ fontSize: 9.5, fontWeight: 700, color: "#64748b" }}>ANCILLARY ROLES</div>
+                            <div style={{ fontSize: 13.5, fontWeight: 800, color: "#92400e" }}>{shownAncillaries} Roles</div>
+                          </div>
+                          <div style={{ background: "#ffffff", padding: "7px 8px", borderRadius: 8, border: "1px solid #e2e8f0", textAlign: "center" }}>
+                            <div style={{ fontSize: 9.5, fontWeight: 700, color: "#64748b" }}>NAMING THEMES</div>
+                            <div style={{ fontSize: 13.5, fontWeight: 800, color: "#4338ca" }}>{shownThemesCount} Grades</div>
+                          </div>
+                          <div style={{ background: "#ffffff", padding: "7px 8px", borderRadius: 8, border: "1px solid #e2e8f0", textAlign: "center" }}>
+                            <div style={{ fontSize: 9.5, fontWeight: 700, color: "#64748b" }}>TIMETABLES</div>
+                            <div style={{ fontSize: 13.5, fontWeight: 800, color: shownSchedulesCount > 0 ? "#166534" : "#64748b" }}>
+                              {shownSchedulesCount} {shownSchedulesCount === 1 ? "Schedule" : "Schedules"}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Level & Theme Details */}
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6, background: "#ffffff", padding: 10, borderRadius: 8, border: "1px solid #e2e8f0" }}>
+                          {includeJhs && (
+                            <>
+                              <div style={{ fontSize: 11, fontWeight: 700, color: "#1e40af", display: "flex", justifyContent: "space-between" }}>
+                                <span>Junior High School (JHS):</span>
+                                <span style={{ fontWeight: 800 }}>{hYear.jhs?.sectionCount || 0} sec • {hYear.jhs?.subjectCount || 0} subj • {hYear.jhs?.facultyCount || 0} fac</span>
+                              </div>
+                              <div style={{ fontSize: 10.5, color: "#64748b" }}>
+                                {hYear.jhs?.config?.periodsPerDay || 8} Periods ({hYear.jhs?.config?.periodDuration || 60}m) • {hYear.jhs?.ancillarySummary?.advisersCount || 0} Advisers & {hYear.jhs?.ancillarySummary?.coordinatorsCount || 0} Coordinators
+                              </div>
+                            </>
+                          )}
+
+                          {includeJhs && includeShs && (
+                            <div style={{ height: 1, background: "#f1f5f9", margin: "3px 0" }} />
+                          )}
+
+                          {includeShs && (
+                            <>
+                              <div style={{ fontSize: 11, fontWeight: 700, color: "#15803d", display: "flex", justifyContent: "space-between" }}>
+                                <span>Senior High School (SHS):</span>
+                                <span style={{ fontWeight: 800 }}>{hYear.shs?.sectionCount || 0} sec • {hYear.shs?.subjectCount || 0} subj • {hYear.shs?.facultyCount || 0} fac</span>
+                              </div>
+                              <div style={{ fontSize: 10.5, color: "#64748b" }}>
+                                {hYear.shs?.ancillarySummary?.advisersCount || 0} Advisers & {hYear.shs?.ancillarySummary?.coordinatorsCount || 0} Coordinators
+                              </div>
+                            </>
+                          )}
+
+                          <div style={{ height: 1, background: "#f1f5f9", margin: "3px 0" }} />
+                          <div style={{ fontSize: 10.5, color: "#4338ca", fontWeight: 600 }}>
+                            <strong>Themes:</strong> {allThemesSummary}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Actions */}
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, paddingTop: 10, borderTop: "1px dashed #cbd5e1" }}>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => openArchiveAction(hYear, "inspect")}
+                          style={{
+                            padding: "8px 12px",
                             borderRadius: 6,
                             border: "1px solid #c7d2fe",
                             background: "#ffffff",
-                            color: "#1e40af",
+                            color: "#1f2c6f",
                             fontSize: 11.5,
                             fontWeight: 700,
-                            cursor: "pointer",
+                            cursor: isBusy ? "wait" : "pointer",
                           }}
                         >
-                          View Live JHS Timetable →
+                          {isBusy ? "Loading Data..." : "Inspect Data & Timetable"}
                         </button>
-                      </div>
-                    </div>
-                  )}
 
-                  {/* SHS Published Sched Card */}
-                  {profile.offeredLevels !== "jhs_only" && (
-                    <div style={{ background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: 10, padding: 16 }}>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-                        <span style={{ fontSize: 14, fontWeight: 800, color: "#15803d" }}>
-                          Senior High School (SHS) Schedule
-                        </span>
-                        <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: shsSched ? "#dcfce7" : "#fef3c7", color: shsSched ? "#166534" : "#92400e" }}>
-                          {shsSched ? "PUBLISHED & ACTIVE" : "Draft In-Progress"}
-                        </span>
-                      </div>
-
-                      <div style={{ fontSize: 12, color: "#475569", marginBottom: 10 }}>
-                        {shsSched
-                          ? `Published: ${shsSched.publishedAt ? new Date(shsSched.publishedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "Active"} • 8 Periods/Day (60m) • S.Y. ${profile.academicYear || "2026-2027"}`
-                          : "No published schedule yet for SHS. Generate and publish in Schedule Generator or restore from archives."}
-                      </div>
-
-                      <div style={{ display: "flex", gap: 8 }}>
                         <button
                           type="button"
-                          onClick={() => {
-                            if (typeof window !== "undefined") {
-                              window.location.href = "/dashboard?tab=time-tables&level=shs";
-                            }
-                          }}
+                          disabled={isBusy}
+                          onClick={() => openArchiveAction(hYear, "reuse")}
                           style={{
-                            padding: "6px 14px",
+                            padding: "8px 12px",
                             borderRadius: 6,
-                            border: "1px solid #bbf7d0",
-                            background: "#ffffff",
-                            color: "#15803d",
+                            border: "none",
+                            background: "#1f2c6f",
+                            color: "#ffffff",
                             fontSize: 11.5,
                             fontWeight: 700,
-                            cursor: "pointer",
+                            cursor: isBusy ? "wait" : "pointer",
                           }}
                         >
-                          View Live SHS Timetable →
+                          {isBusy ? "Loading..." : "Reuse Data"}
                         </button>
                       </div>
                     </div>
-                  )}
+                    );
+                  })}
                 </div>
-              );
-            })()}
-          </div>
+                )}
 
-          {/* CARD 2: HISTORICAL SCHOOL YEARS REGISTRY */}
-          <div style={{ background: "#ffffff", border: "1px solid #e3e7ef", borderRadius: 14, padding: 22, boxShadow: "0 2px 10px rgba(15,23,42,0.03)" }}>
-            <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap", gap: 12, marginBottom: 18 }}>
-              <div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
-                  <h3 style={{ margin: 0, color: "#1f2c6f", fontSize: 18, fontWeight: 800 }}>
-                    Previous School Years Registry (DNHS Archives)
-                  </h3>
-                  <span style={{ fontSize: 11, fontWeight: 800, padding: "3px 9px", borderRadius: 6, background: "#ecfdf5", color: "#065f46", border: "1px solid #a7f3d0" }}>
-                    {historicalYears.length} Years Archived • Full Analytics & Ready to Reuse
-                  </span>
-                </div>
-                <p style={{ margin: 0, color: "#5d698d", fontSize: 13 }}>
-                  Historical snapshots for past academic years at Diadi National High School—including sections, naming themes, subjects catalog, faculty rosters, ancillary roles, bell configurations, and published master schedules.
-                </p>
-              </div>
-            </div>
-
-            {/* Historical Cards Grid */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 16 }}>
-              {historicalYears.map((hYear) => {
-                const jhsThemesList = Object.values(hYear.jhs?.sectionThemesByGrade || {}).map((t) => `G${t.grade}: ${t.theme}`);
-                const shsThemesList = Object.values(hYear.shs?.sectionThemesByGrade || {}).map((t) => `G${t.grade}: ${t.theme}`);
-                const allThemesSummary = [
-                  ...(profile.offeredLevels !== "shs_only" ? jhsThemesList : []),
-                  ...(profile.offeredLevels !== "jhs_only" ? shsThemesList : []),
-                ].slice(0, 3).join(" • ") || "Gems, Trees & Scientists";
-
-                return (
-                <div
-                  key={hYear.yearId}
-                  style={{
-                    background: "#f8fafc",
-                    border: "1px solid #cbd5e1",
-                    borderRadius: 12,
-                    padding: 18,
-                    display: "flex",
-                    flexDirection: "column",
-                    justifyContent: "space-between",
-                    gap: 14,
-                    transition: "transform 0.15s ease, box-shadow 0.15s ease",
-                  }}
-                >
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                      <span style={{ fontSize: 16, fontWeight: 900, color: "#1f2c6f" }}>
-                        {hYear.label}
-                      </span>
-                      <span
+                {/* Pagination Bar */}
+                {totalFiltered > pageSize && (
+                  <div style={{ marginTop: 16, paddingTop: 12, borderTop: "1px solid #eef2f8", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+                    <span style={{ fontSize: 12, color: "#64748b" }}>
+                      Showing <strong>{pageStart + 1}–{Math.min(pageStart + pageSize, totalFiltered)}</strong> of <strong>{totalFiltered}</strong> school years
+                    </span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        disabled={safePage <= 1}
+                        onClick={() => setArchivePage((p) => Math.max(1, p - 1))}
                         style={{
-                          fontSize: 10,
-                          fontWeight: 800,
-                          padding: "2px 8px",
-                          borderRadius: 999,
-                          background: "#e0e7ff",
-                          color: "#3B4197",
+                          padding: "5px 11px",
+                          borderRadius: 6,
+                          border: "1px solid #cbd5e1",
+                          background: "#ffffff",
+                          color: safePage <= 1 ? "#94a3b8" : "#1e293b",
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          cursor: safePage <= 1 ? "not-allowed" : "pointer",
                         }}
                       >
-                        {hYear.status}
-                      </span>
-                    </div>
-
-                    <div style={{ fontSize: 11.5, color: "#64748b", marginBottom: 10 }}>
-                      {hYear.dateRange} • {hYear.description}
-                    </div>
-
-                    {/* 6-Metric Archive Analytics Grid: Sections, Themes, Subjects, Faculty, Ancillaries, Published Scheds */}
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 7, marginBottom: 12 }}>
-                      <div style={{ background: "#ffffff", padding: "7px 8px", borderRadius: 8, border: "1px solid #e2e8f0", textAlign: "center" }}>
-                        <div style={{ fontSize: 9.5, fontWeight: 700, color: "#64748b" }}>SECTIONS</div>
-                        <div style={{ fontSize: 14, fontWeight: 800, color: "#1e293b" }}>{hYear.totalSections}</div>
-                      </div>
-                      <div style={{ background: "#ffffff", padding: "7px 8px", borderRadius: 8, border: "1px solid #e2e8f0", textAlign: "center" }}>
-                        <div style={{ fontSize: 9.5, fontWeight: 700, color: "#64748b" }}>SUBJECTS</div>
-                        <div style={{ fontSize: 14, fontWeight: 800, color: "#3B4197" }}>{hYear.totalSubjects || 28}</div>
-                      </div>
-                      <div style={{ background: "#ffffff", padding: "7px 8px", borderRadius: 8, border: "1px solid #e2e8f0", textAlign: "center" }}>
-                        <div style={{ fontSize: 9.5, fontWeight: 700, color: "#64748b" }}>FACULTY</div>
-                        <div style={{ fontSize: 14, fontWeight: 800, color: "#1e293b" }}>{hYear.totalFaculty}</div>
-                      </div>
-                      <div style={{ background: "#ffffff", padding: "7px 8px", borderRadius: 8, border: "1px solid #e2e8f0", textAlign: "center" }}>
-                        <div style={{ fontSize: 9.5, fontWeight: 700, color: "#64748b" }}>ANCILLARY ROLES</div>
-                        <div style={{ fontSize: 13.5, fontWeight: 800, color: "#92400e" }}>{hYear.totalAncillaries || 24} Roles</div>
-                      </div>
-                      <div style={{ background: "#ffffff", padding: "7px 8px", borderRadius: 8, border: "1px solid #e2e8f0", textAlign: "center" }}>
-                        <div style={{ fontSize: 9.5, fontWeight: 700, color: "#64748b" }}>NAMING THEMES</div>
-                        <div style={{ fontSize: 13.5, fontWeight: 800, color: "#4338ca" }}>{hYear.totalThemes || 6} Grades</div>
-                      </div>
-                      <div style={{ background: "#ffffff", padding: "7px 8px", borderRadius: 8, border: "1px solid #e2e8f0", textAlign: "center" }}>
-                        <div style={{ fontSize: 9.5, fontWeight: 700, color: "#64748b" }}>TIMETABLES</div>
-                        <div style={{ fontSize: 13.5, fontWeight: 800, color: "#166534" }}>{hYear.publishedSchedulesCount || 2} Scheds</div>
-                      </div>
-                    </div>
-
-                    {/* Level & Theme Details */}
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6, background: "#ffffff", padding: 10, borderRadius: 8, border: "1px solid #e2e8f0" }}>
-                      {profile.offeredLevels !== "shs_only" && (
-                        <>
-                          <div style={{ fontSize: 11, fontWeight: 700, color: "#1e40af", display: "flex", justifyContent: "space-between" }}>
-                            <span>Junior High School (JHS):</span>
-                            <span style={{ fontWeight: 800 }}>{hYear.jhs?.sectionCount} sec • {hYear.jhs?.subjectCount || 17} subj • {hYear.jhs?.facultyCount} fac</span>
-                          </div>
-                          <div style={{ fontSize: 10.5, color: "#64748b" }}>
-                            8 Periods (60m) • {hYear.jhs?.ancillarySummary?.advisersCount || 8} Advisers & {hYear.jhs?.ancillarySummary?.coordinatorsCount || 8} Coordinators
-                          </div>
-                        </>
-                      )}
-
-                      {(!profile.offeredLevels || profile.offeredLevels === "both") && (
-                        <div style={{ height: 1, background: "#f1f5f9", margin: "3px 0" }} />
-                      )}
-
-                      {profile.offeredLevels !== "jhs_only" && (
-                        <>
-                          <div style={{ fontSize: 11, fontWeight: 700, color: "#15803d", display: "flex", justifyContent: "space-between" }}>
-                            <span>Senior High School (SHS):</span>
-                            <span style={{ fontWeight: 800 }}>{hYear.shs?.sectionCount} sec • {hYear.shs?.subjectCount || 11} subj • {hYear.shs?.facultyCount} fac</span>
-                          </div>
-                          <div style={{ fontSize: 10.5, color: "#64748b" }}>
-                            STEM, HUMSS, TVL • {hYear.shs?.ancillarySummary?.advisersCount || 6} Advisers & {hYear.shs?.ancillarySummary?.coordinatorsCount || 6} Coordinators
-                          </div>
-                        </>
-                      )}
-
-                      <div style={{ height: 1, background: "#f1f5f9", margin: "3px 0" }} />
-                      <div style={{ fontSize: 10.5, color: "#4338ca", fontWeight: 600 }}>
-                        <strong>Themes:</strong> {allThemesSummary}
-                      </div>
+                        ← Prev
+                      </button>
+                      {Array.from({ length: totalPages }, (_, idx) => idx + 1)
+                        .filter((p) => p === 1 || p === totalPages || Math.abs(p - safePage) <= 1)
+                        .map((p, idx, arr) => (
+                          <React.Fragment key={p}>
+                            {idx > 0 && arr[idx - 1] !== p - 1 && (
+                              <span style={{ fontSize: 12, color: "#94a3b8", padding: "0 2px" }}>…</span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setArchivePage(p)}
+                              style={{
+                                minWidth: 30,
+                                height: 28,
+                                padding: "0 8px",
+                                borderRadius: 6,
+                                border: p === safePage ? "none" : "1px solid #cbd5e1",
+                                background: p === safePage ? "#1f2c6f" : "#ffffff",
+                                color: p === safePage ? "#ffffff" : "#334155",
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                cursor: "pointer",
+                              }}
+                            >
+                              {p}
+                            </button>
+                          </React.Fragment>
+                        ))}
+                      <button
+                        type="button"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setArchivePage((p) => Math.min(totalPages, p + 1))}
+                        style={{
+                          padding: "5px 11px",
+                          borderRadius: 6,
+                          border: "1px solid #cbd5e1",
+                          background: "#ffffff",
+                          color: safePage >= totalPages ? "#94a3b8" : "#1e293b",
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          cursor: safePage >= totalPages ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        Next →
+                      </button>
                     </div>
                   </div>
+                )}
+              </div>
+            );
+          })()}
 
-                  {/* Actions */}
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, paddingTop: 10, borderTop: "1px dashed #cbd5e1" }}>
+          {/* CARD 3: FULL SYSTEM BACKUP & RECOVERY HUB (+ COLLAPSIBLE ACTIVITY HISTORY) */}
+          {(() => {
+            let auditLogs = [];
+            if (typeof window !== "undefined") {
+              try {
+                const raw = window.localStorage.getItem(ROLLOVER_AUDIT_KEY);
+                if (raw) {
+                  const parsed = JSON.parse(raw);
+                  if (Array.isArray(parsed)) auditLogs = parsed;
+                }
+              } catch {}
+            }
+
+            return (
+              <div style={{ background: "#ffffff", border: "1px solid #e3e7ef", borderRadius: 14, overflow: "hidden", boxShadow: "0 2px 10px rgba(15,23,42,0.03)" }}>
+                <div style={{ padding: "14px 22px", background: "#f8fafc", borderBottom: "1px solid #e3e7ef", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                  <div>
+                    <h3 style={{ margin: 0, color: "#1f2c6f", fontSize: 16, fontWeight: 800 }}>
+                      Backup & Recovery Hub
+                    </h3>
+                    <p style={{ margin: "3px 0 0", color: "#64748b", fontSize: 12.5 }}>
+                      Download an offline full-system backup (`.json`) including all MySQL archives, or restore any backup into this workstation and XAMPP sync.
+                    </p>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 11, fontWeight: 700, padding: "4px 10px", borderRadius: 999, background: "#eef2ff", color: "#3730a3" }}>
+                      Format: v2 JSON
+                    </span>
                     <button
                       type="button"
-                      onClick={() => {
-                        setInspectingYear(hYear);
-                        setInspectLevel(profile.offeredLevels === "shs_only" ? "shs" : "jhs");
-                        setInspectSubTab("overview");
-                      }}
+                      onClick={() => setShowAuditHistory((prev) => !prev)}
                       style={{
-                        padding: "8px 12px",
-                        borderRadius: 6,
-                        border: "1px solid #c7d2fe",
-                        background: "#ffffff",
-                        color: "#3B4197",
                         fontSize: 11.5,
                         fontWeight: 700,
+                        padding: "5px 11px",
+                        borderRadius: 999,
+                        border: "1px solid #cbd5e1",
+                        background: showAuditHistory ? "#1f2c6f" : "#ffffff",
+                        color: showAuditHistory ? "#ffffff" : "#334155",
                         cursor: "pointer",
                       }}
                     >
-                      Inspect Analytics & Data
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setReuseModalYear(hYear);
-                        setReuseTargetLevel(
-                          profile.offeredLevels === "jhs_only"
-                            ? "jhs"
-                            : profile.offeredLevels === "shs_only"
-                              ? "shs"
-                              : "both"
-                        );
-                        setReuseOptions({
-                          sections: true,
-                          themes: true,
-                          subjects: true,
-                          faculty: true,
-                          ancillaries: true,
-                          configs: true,
-                          schedules: true,
-                        });
-                      }}
-                      style={{
-                        padding: "8px 12px",
-                        borderRadius: 6,
-                        border: "none",
-                        background: "linear-gradient(135deg, #3B4197 0%, #2563eb 100%)",
-                        color: "#ffffff",
-                        fontSize: 11.5,
-                        fontWeight: 700,
-                        cursor: "pointer",
-                      }}
-                    >
-                      Reuse Data
+                      {showAuditHistory ? `Hide History (${auditLogs.length}) ▴` : `Activity History (${auditLogs.length}) ▾`}
                     </button>
                   </div>
                 </div>
-                );
-              })}
-            </div>
-          </div>
 
-          {/* CARD 3: DATA ROLLOVER & REUSE AUDIT LOG */}
-          <div style={{ background: "#ffffff", border: "1px solid #e3e7ef", borderRadius: 14, padding: 20 }}>
-            <h3 style={{ margin: "0 0 6px", color: "#1f2c6f", fontSize: 16, fontWeight: 800 }}>
-              School Year Rollover & Data Reuse Audit Log
-            </h3>
-            <p style={{ margin: "0 0 14px", color: "#64748b", fontSize: 12.5 }}>
-              Chronological log of section imports, faculty roster carry-overs, bell configurations, and published schedules imported into S.Y. {profile.academicYear || "2026-2027"}.
-            </p>
-
-            {(() => {
-              let logs = [];
-              if (typeof window !== "undefined") {
-                try {
-                  const raw = window.localStorage.getItem(ROLLOVER_AUDIT_KEY);
-                  if (raw) logs = JSON.parse(raw);
-                } catch (e) {}
-              }
-
-              if (logs.length === 0) {
-                return (
-                  <div style={{ padding: "16px 20px", background: "#f8fafc", borderRadius: 8, border: "1px dashed #cbd5e1", textAlign: "center", fontSize: 12, color: "#64748b" }}>
-                    No data rollover or reuse operations recorded yet. Use the <strong>"Reuse Data"</strong> button on any previous school year above to carry over sections, faculty, configurations, or published schedules.
+                <div style={{ padding: 20, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))", gap: 16 }}>
+                  {/* Left: Export Full System Backup */}
+                  <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 16, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
+                    <div>
+                      <div style={{ fontSize: 13.5, fontWeight: 800, color: "#1f2c6f", marginBottom: 4 }}>
+                        Export Full System Backup
+                      </div>
+                      <p style={{ margin: 0, fontSize: 12, color: "#475569", lineHeight: 1.5 }}>
+                        Bundles Active S.Y. {currentAcademicYear}, all {historicalYears.length} Historical Archives, School Profile & Signatories, Bell Configurations, Sections & Themes, Faculty & Unavailable Periods, Subjects, Timetables, and Pinch-Hit Logs.
+                      </p>
+                    </div>
+                    <div>
+                      <button
+                        type="button"
+                        onClick={handleExportFullBackup}
+                        style={{
+                          padding: "9px 16px",
+                          borderRadius: 8,
+                          border: "none",
+                          background: "#1f2c6f",
+                          color: "#ffffff",
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Download Full Backup (.json)
+                      </button>
+                    </div>
                   </div>
-                );
-              }
 
-              return (
-                <div style={{ overflowX: "auto" }}>
-                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
-                    <thead>
-                      <tr style={{ background: "#f1f5f9", textAlign: "left", color: "#475569" }}>
-                        <th style={{ padding: "8px 12px", borderRadius: "6px 0 0 6px" }}>Timestamp</th>
-                        <th style={{ padding: "8px 12px" }}>Source S.Y.</th>
-                        <th style={{ padding: "8px 12px" }}>Target S.Y.</th>
-                        <th style={{ padding: "8px 12px" }}>Level</th>
-                        <th style={{ padding: "8px 12px" }}>Imported Data</th>
-                        <th style={{ padding: "8px 12px", borderRadius: "0 6px 6px 0" }}>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {logs.slice(0, 10).map((log, idx) => (
-                        <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                          <td style={{ padding: "8px 12px", color: "#64748b" }}>
-                            {log.timestamp ? new Date(log.timestamp).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}
-                          </td>
-                          <td style={{ padding: "8px 12px", fontWeight: 700, color: "#1f2c6f" }}>
-                            S.Y. {log.sourceYear}
-                          </td>
-                          <td style={{ padding: "8px 12px", fontWeight: 700, color: "#166534" }}>
-                            S.Y. {log.targetYear}
-                          </td>
-                          <td style={{ padding: "8px 12px" }}>
-                            <span style={{ textTransform: "uppercase", fontSize: 10.5, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#e2e8f0" }}>
-                              {log.level || "Both"}
-                            </span>
-                          </td>
-                          <td style={{ padding: "8px 12px", color: "#334155" }}>
-                            {[
-                              log.importedSections ? `${log.importedSections} sections` : null,
-                              log.importedThemes ? `${log.importedThemes} themes` : null,
-                              log.importedSubjects ? `${log.importedSubjects} subjects` : null,
-                              log.importedFaculty ? `${log.importedFaculty} faculty` : null,
-                              log.importedAncillaries ? `${log.importedAncillaries} ancillaries` : null,
-                              log.configurationsUpdated ? "bell configs" : null,
-                              log.importedSchedules ? `${log.importedSchedules} scheds` : null,
-                            ].filter(Boolean).join(", ") || "Fresh blank setup"}
-                          </td>
-                          <td style={{ padding: "8px 12px", color: "#64748b" }}>
-                            {log.action}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  {/* Right: Restore / Import Backup */}
+                  <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 16, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12 }}>
+                    <div>
+                      <div style={{ fontSize: 13.5, fontWeight: 800, color: "#1f2c6f", marginBottom: 4 }}>
+                        Restore Backup or Import Archive
+                      </div>
+                      <p style={{ margin: 0, fontSize: 12, color: "#475569", lineHeight: 1.5 }}>
+                        Upload a TuroTugma Full Backup file to recover the complete system, or upload a single-year Archive JSON to add it to the Previous School Years Registry.
+                      </p>
+                    </div>
+
+                    <input
+                      ref={backupFileInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={handleBackupFileSelected}
+                      style={{ display: "none" }}
+                    />
+
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => backupFileInputRef.current?.click()}
+                        style={{
+                          padding: "9px 16px",
+                          borderRadius: 8,
+                          border: "1px solid #c7d2fe",
+                          background: "#ffffff",
+                          color: "#1f2c6f",
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Upload Backup or Archive (.json)
+                      </button>
+                    </div>
+
+                    {backupImportError && (
+                      <div style={{ padding: "8px 12px", borderRadius: 8, background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", fontSize: 11.5, fontWeight: 700 }}>
+                        {backupImportError}
+                      </div>
+                    )}
+
+                    {backupImportPreview?.valid && (
+                      <div style={{ padding: 12, borderRadius: 8, background: "#ffffff", border: "1px solid #c7d2fe", display: "flex", flexDirection: "column", gap: 8 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
+                          <strong style={{ fontSize: 12.5, color: "#1f2c6f" }}>
+                            {backupImportPreview.preview.title}
+                          </strong>
+                          <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: "#dcfce7", color: "#166534" }}>
+                            Verified JSON
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "#475569", lineHeight: 1.45 }}>
+                          <div><strong>School:</strong> {backupImportPreview.preview.schoolName} • <strong>S.Y.:</strong> {backupImportPreview.preview.academicYear}</div>
+                          <div>
+                            <strong>Contents:</strong> {backupImportPreview.preview.sectionsCount} sections • {backupImportPreview.preview.facultyCount} faculty • {backupImportPreview.preview.subjectsCount} subjects • {backupImportPreview.preview.schedulesCount} published schedules
+                            {backupImportPreview.backupType === "full_system" ? ` • ${backupImportPreview.preview.archivesCount} archived years` : ""}
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            onClick={handleConfirmRestoreBackup}
+                            style={{
+                              padding: "7px 14px",
+                              borderRadius: 6,
+                              border: "none",
+                              background: backupImportPreview.backupType === "full_system" ? "#166534" : "#1f2c6f",
+                              color: "#ffffff",
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              cursor: "pointer",
+                            }}
+                          >
+                            {backupImportPreview.backupType === "full_system" ? "Confirm Full System Restore" : "Import Archive into Registry"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setBackupImportPreview(null)}
+                            style={{
+                              padding: "7px 12px",
+                              borderRadius: 6,
+                              border: "1px solid #cbd5e1",
+                              background: "#ffffff",
+                              color: "#475569",
+                              fontSize: 11.5,
+                              fontWeight: 600,
+                              cursor: "pointer",
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              );
-            })()}
-          </div>
+
+                {/* Collapsible Activity History Drawer */}
+                {showAuditHistory && (
+                  <div style={{ padding: "16px 20px 20px", borderTop: "1px solid #e3e7ef", background: "#f8fafc" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                      <div>
+                        <div style={{ fontSize: 13.5, fontWeight: 800, color: "#1f2c6f" }}>
+                          Rollover, Checkpoint &amp; Recovery History
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "#64748b" }}>
+                          Latest {Math.min(10, auditLogs.length)} recorded checkpoints, rollovers, selective reuses, and backup restores.
+                        </div>
+                      </div>
+                    </div>
+
+                    {auditLogs.length === 0 ? (
+                      <div style={{ padding: "14px 18px", background: "#ffffff", borderRadius: 8, border: "1px dashed #cbd5e1", textAlign: "center", fontSize: 12, color: "#64748b" }}>
+                        No rollover, checkpoint, or restore operations recorded yet.
+                      </div>
+                    ) : (
+                      <div style={{ overflowX: "auto", background: "#ffffff", borderRadius: 8, border: "1px solid #e2e8f0" }}>
+                        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                          <thead>
+                            <tr style={{ background: "#f1f5f9", textAlign: "left", color: "#475569" }}>
+                              <th style={{ padding: "8px 12px" }}>Timestamp</th>
+                              <th style={{ padding: "8px 12px" }}>Source S.Y.</th>
+                              <th style={{ padding: "8px 12px" }}>Target S.Y.</th>
+                              <th style={{ padding: "8px 12px" }}>Level</th>
+                              <th style={{ padding: "8px 12px" }}>Data Affected</th>
+                              <th style={{ padding: "8px 12px" }}>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {auditLogs.slice(0, 10).map((log, idx) => {
+                              const isCleanReset = String(log.action || "").includes("Started from Scratch");
+                              const affectedSummary = isCleanReset
+                                ? (log.configurationsUpdated ? "Retained bell configs (clean reset)" : "Fresh blank slate")
+                                : [
+                                    log.importedSections ? `${log.importedSections} sections` : null,
+                                    log.importedThemes ? `${log.importedThemes} themes` : null,
+                                    log.importedSubjects ? `${log.importedSubjects} subjects` : null,
+                                    log.importedFaculty ? `${log.importedFaculty} faculty` : null,
+                                    log.importedAncillaries ? `${log.importedAncillaries} ancillaries` : null,
+                                    log.configurationsUpdated ? "bell configs" : null,
+                                    log.importedSchedules ? `${log.importedSchedules} schedules` : null,
+                                  ].filter(Boolean).join(", ") || "Fresh blank setup";
+
+                              return (
+                                <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                                  <td style={{ padding: "8px 12px", color: "#64748b", whiteSpace: "nowrap" }}>
+                                    {log.timestamp ? new Date(log.timestamp).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}
+                                  </td>
+                                  <td style={{ padding: "8px 12px", fontWeight: 700, color: "#1f2c6f", whiteSpace: "nowrap" }}>
+                                    {log.sourceYear}
+                                  </td>
+                                  <td style={{ padding: "8px 12px", fontWeight: 700, color: "#166534", whiteSpace: "nowrap" }}>
+                                    {log.targetYear}
+                                  </td>
+                                  <td style={{ padding: "8px 12px" }}>
+                                    <span style={{ textTransform: "uppercase", fontSize: 10.5, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#e2e8f0" }}>
+                                      {log.level || "Both"}
+                                    </span>
+                                  </td>
+                                  <td style={{ padding: "8px 12px", color: "#334155" }}>
+                                    {affectedSummary}
+                                  </td>
+                                  <td style={{ padding: "8px 12px", color: "#64748b" }}>
+                                    {log.action}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* MODAL 1: INSPECT ARCHIVE MODAL */}
           {inspectingYear && (
@@ -4532,6 +6301,7 @@ export default function SchoolProfileSettings() {
                       { id: "subjects", label: "Subjects Catalog" },
                       { id: "faculty", label: "Faculty & Ancillaries" },
                       { id: "schedules", label: "Schedules & Timings" },
+                      { id: "other", label: "Other Infos" },
                     ].map((tab) => {
                       const active = inspectSubTab === tab.id;
                       return (
@@ -4624,131 +6394,44 @@ export default function SchoolProfileSettings() {
                     </div>
                   </div>
 
-                  {/* Section Naming Themes & Analytics Breakdown */}
-                  {(inspectSubTab === "overview" || inspectSubTab === "sections") && (
-                    <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 14 }}>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-                        <h4 style={{ margin: 0, fontSize: 13.5, fontWeight: 800, color: "#1f2c6f" }}>
-                          {inspectLevel.toUpperCase()} Section Naming Themes & Track Analytics
-                        </h4>
-                        <span style={{ fontSize: 11, fontWeight: 700, color: "#4338ca", background: "#eef2ff", padding: "2px 8px", borderRadius: 6 }}>
-                          Grade-Level Theme Registry
-                        </span>
-                      </div>
-
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
-                        {Object.entries(inspectingYear[inspectLevel]?.sectionThemesByGrade || {}).map(([grade, info]) => (
-                          <div key={grade} style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 8, padding: "10px 12px" }}>
-                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                              <span style={{ fontSize: 12, fontWeight: 800, color: "#1f2c6f" }}>Grade {grade}</span>
-                              <span style={{ fontSize: 10.5, fontWeight: 700, color: "#475569", background: "#f1f5f9", padding: "1px 6px", borderRadius: 4 }}>
-                                {info.count} Sections
-                              </span>
-                            </div>
-                            <div style={{ fontSize: 12, fontWeight: 700, color: "#4338ca", marginBottom: 4 }}>
-                              Theme: {info.theme}
-                            </div>
-                            <div style={{ fontSize: 11, color: "#64748b", lineHeight: 1.4 }}>
-                              Sections: {(info.sampleNames || []).join(", ")}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      {Object.keys(inspectingYear[inspectLevel]?.analytics?.programCounts || inspectingYear[inspectLevel]?.programCounts || {}).length > 0 && (
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10, paddingTop: 10, borderTop: "1px dashed #cbd5e1" }}>
-                          <span style={{ fontSize: 11, fontWeight: 700, color: "#475569", marginRight: 4 }}>Program / Track Breakdown:</span>
-                          {Object.entries(inspectingYear[inspectLevel]?.analytics?.programCounts || inspectingYear[inspectLevel]?.programCounts || {}).map(([prog, count]) => (
-                            <span key={prog} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: "#e0e7ff", color: "#3730a3" }}>
-                              {prog}: {count} {count === 1 ? "Section" : "Sections"}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Sections List */}
+                  {/* Sections Roster (3 Clean Columns: Grade Level, Section Name + Type, Class Adviser) */}
                   {(inspectSubTab === "overview" || inspectSubTab === "sections") && (
                     <div>
-                      <h4 style={{ margin: "0 0 8px", fontSize: 14, fontWeight: 800, color: "#1f2c6f" }}>
-                        {inspectLevel.toUpperCase()} Sections Roster ({inspectingYear[inspectLevel]?.sections?.length || 0})
-                      </h4>
-                      <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, overflow: "hidden" }}>
-                        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
-                          <thead>
-                            <tr style={{ background: "#f1f5f9", textAlign: "left", color: "#475569" }}>
-                              <th style={{ padding: "8px 12px" }}>Grade</th>
-                              <th style={{ padding: "8px 12px" }}>Section Name</th>
-                              <th style={{ padding: "8px 12px" }}>Naming Theme</th>
-                              <th style={{ padding: "8px 12px" }}>{inspectLevel === "shs" ? "Track / Cluster" : "Classification"}</th>
-                              <th style={{ padding: "8px 12px" }}>Class Adviser</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {(inspectingYear[inspectLevel]?.sections || []).map((sec, idx) => {
-                              const gradeTheme = sec.theme || inspectingYear[inspectLevel]?.sectionThemesByGrade?.[sec.grade]?.theme || "Custom Theme";
-                              return (
-                                <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                                  <td style={{ padding: "8px 12px", fontWeight: 700 }}>Grade {sec.grade}</td>
-                                  <td style={{ padding: "8px 12px", fontWeight: 700, color: "#1f2c6f" }}>{sec.name}</td>
-                                  <td style={{ padding: "8px 12px", color: "#4338ca", fontWeight: 600 }}>{gradeTheme}</td>
-                                  <td style={{ padding: "8px 12px" }}>
-                                    <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#e0e7ff", color: "#3730a3" }}>
-                                      {sec.cluster || sec.classification || "Regular"}
-                                    </span>
-                                  </td>
-                                  <td style={{ padding: "8px 12px", color: "#334155" }}>{sec.adviser || "—"}</td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Subjects Catalog */}
-                  {(inspectSubTab === "overview" || inspectSubTab === "subjects") && (
-                    <div>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
                         <h4 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "#1f2c6f" }}>
-                          {inspectLevel.toUpperCase()} Subjects & Curriculum Catalog ({(inspectingYear[inspectLevel]?.subjects || []).length})
+                          {inspectLevel.toUpperCase()} Sections Roster ({inspectingYear[inspectLevel]?.sections?.length || 0})
                         </h4>
-                        <div style={{ display: "flex", gap: 6 }}>
-                          {Object.entries(inspectingYear[inspectLevel]?.analytics?.subjectTypeCounts || inspectingYear[inspectLevel]?.subjectTypeCounts || {}).map(([type, count]) => (
-                            <span key={type} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 6, background: "#f1f5f9", color: "#334155" }}>
-                              {type}: {count}
-                            </span>
-                          ))}
-                        </div>
+                        {Object.keys(inspectingYear[inspectLevel]?.analytics?.programCounts || inspectingYear[inspectLevel]?.programCounts || {}).length > 0 && (
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                            {Object.entries(inspectingYear[inspectLevel]?.analytics?.programCounts || inspectingYear[inspectLevel]?.programCounts || {}).map(([prog, count]) => (
+                              <span key={prog} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: "#eef2ff", color: "#3730a3" }}>
+                                {prog}: {count}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                       <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, overflow: "hidden" }}>
                         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                           <thead>
                             <tr style={{ background: "#f1f5f9", textAlign: "left", color: "#475569" }}>
-                              <th style={{ padding: "8px 12px" }}>Code</th>
-                              <th style={{ padding: "8px 12px" }}>Subject Name</th>
-                              <th style={{ padding: "8px 12px" }}>Grade Level</th>
-                              <th style={{ padding: "8px 12px" }}>Type</th>
-                              <th style={{ padding: "8px 12px" }}>Program Scope / Semester</th>
-                              <th style={{ padding: "8px 12px", textAlign: "right" }}>Weekly Load</th>
+                              <th style={{ padding: "8px 12px", width: "18%" }}>Grade Level</th>
+                              <th style={{ padding: "8px 12px", width: "47%" }}>Section Name</th>
+                              <th style={{ padding: "8px 12px", width: "35%" }}>Class Adviser</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {(inspectingYear[inspectLevel]?.subjects || []).map((sub, idx) => (
+                            {(inspectingYear[inspectLevel]?.sections || []).map((sec, idx) => (
                               <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                                <td style={{ padding: "8px 12px", fontWeight: 800, color: "#1f2c6f" }}>{sub.subjectCode}</td>
-                                <td style={{ padding: "8px 12px", fontWeight: 600, color: "#1e293b" }}>{sub.subjectName}</td>
-                                <td style={{ padding: "8px 12px", color: "#475569" }}>{sub.gradeLevel || "All"}</td>
+                                <td style={{ padding: "8px 12px", fontWeight: 700, color: "#334155" }}>Grade {sec.grade}</td>
                                 <td style={{ padding: "8px 12px" }}>
-                                  <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: sub.subjectType === "Core" ? "#dbeafe" : "#fef3c7", color: sub.subjectType === "Core" ? "#1e40af" : "#92400e" }}>
-                                    {sub.subjectType || "Core"}
-                                  </span>
+                                  <div style={{ fontWeight: 700, color: "#1f2c6f" }}>{sec.name}</div>
+                                  <div style={{ fontSize: 11, color: "#64748b", marginTop: 1 }}>
+                                    {sec.cluster || sec.classification || "Regular"}
+                                  </div>
                                 </td>
-                                <td style={{ padding: "8px 12px", color: "#475569" }}>{sub.programScope || sub.semester || "Universal"}</td>
-                                <td style={{ padding: "8px 12px", textAlign: "right", fontWeight: 700 }}>
-                                  {sub.classesPerWeek || 4}p ({sub.hoursPerWeek || 4}h/wk)
+                                <td style={{ padding: "8px 12px", color: "#334155", fontWeight: sec.adviser && sec.adviser !== "—" ? 600 : 400 }}>
+                                  {sec.adviser || "—"}
                                 </td>
                               </tr>
                             ))}
@@ -4758,8 +6441,128 @@ export default function SchoolProfileSettings() {
                     </div>
                   )}
 
-                  {/* Faculty Roster, Department Breakdown & Ancillaries */}
-                  {(inspectSubTab === "overview" || inspectSubTab === "faculty") && (
+                  {/* Subjects Catalog + Scheduling Configurations */}
+                  {(inspectSubTab === "overview" || inspectSubTab === "subjects") && (
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                        <h4 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "#1f2c6f" }}>
+                          {inspectLevel.toUpperCase()} Subjects & Scheduling Rules ({(inspectingYear[inspectLevel]?.subjects || []).length})
+                        </h4>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          {Object.entries(inspectingYear[inspectLevel]?.analytics?.subjectTypeCounts || inspectingYear[inspectLevel]?.subjectTypeCounts || {}).map(([type, count]) => (
+                            <span key={type} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 6, background: "#f1f5f9", color: "#334155" }}>
+                              {type}: {count}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, overflowX: "auto" }}>
+                        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                          <thead>
+                            <tr style={{ background: "#f1f5f9", textAlign: "left", color: "#475569" }}>
+                              <th style={{ padding: "8px 12px" }}>Code</th>
+                              <th style={{ padding: "8px 12px" }}>Subject Name</th>
+                              <th style={{ padding: "8px 12px" }}>Grade</th>
+                              <th style={{ padding: "8px 12px" }}>Type</th>
+                              <th style={{ padding: "8px 12px" }}>Program / Sem</th>
+                              <th style={{ padding: "8px 12px" }}>Scheduling Config</th>
+                              <th style={{ padding: "8px 12px", textAlign: "right" }}>Load</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(inspectingYear[inspectLevel]?.subjects || []).map((sub, idx) => {
+                              const hasLock =
+                                (sub.preferredDay && sub.preferredDay !== "any") ||
+                                (sub.preferredPeriodSlot && sub.preferredPeriodSlot !== "any");
+                              const reqCount = Number(sub.requiredTeachers) || 1;
+                              const isMultiTeacher = sub.teachingMode === "breakout" || reqCount > 1;
+                              const streamList = Array.isArray(sub.breakoutStreams)
+                                ? sub.breakoutStreams.map((st) => (typeof st === "object" && st ? st.name : String(st || ""))).filter(Boolean)
+                                : [];
+                              const dayLbl = sub.preferredDay && sub.preferredDay !== "any" ? sub.preferredDay : "Any Day";
+                              const slotLbl = sub.preferredPeriodSlot && sub.preferredPeriodSlot !== "any" ? `P${sub.preferredPeriodSlot}` : "Any Slot";
+
+                              return (
+                                <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                                  <td style={{ padding: "8px 12px", fontWeight: 800, color: "#1f2c6f", whiteSpace: "nowrap" }}>{sub.subjectCode}</td>
+                                  <td style={{ padding: "8px 12px", fontWeight: 600, color: "#1e293b" }}>{sub.subjectName}</td>
+                                  <td style={{ padding: "8px 12px", color: "#475569", whiteSpace: "nowrap" }}>{sub.gradeLevel || "All"}</td>
+                                  <td style={{ padding: "8px 12px" }}>
+                                    <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: sub.subjectType === "Core" ? "#dbeafe" : "#fef3c7", color: sub.subjectType === "Core" ? "#1e40af" : "#92400e" }}>
+                                      {sub.subjectType || "Core"}
+                                    </span>
+                                  </td>
+                                  <td style={{ padding: "8px 12px", color: "#475569" }}>{sub.programScope || sub.semester || "Universal"}</td>
+                                  <td style={{ padding: "8px 12px" }}>
+                                    <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                      {sub.isDoublePeriod ? (
+                                        <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#ede9fe", color: "#5b21b6" }}>
+                                          Double Period (2×)
+                                        </span>
+                                      ) : null}
+                                      {hasLock ? (
+                                        <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#fef3c7", color: "#92400e" }}>
+                                          Locked: {dayLbl} • {slotLbl}
+                                        </span>
+                                      ) : null}
+                                      {isMultiTeacher ? (
+                                        <span
+                                          title={streamList.length > 0 ? streamList.join(", ") : ""}
+                                          style={{ fontSize: 10, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#dcfce7", color: "#166534" }}
+                                        >
+                                          Multi-Teacher ({reqCount > 1 ? reqCount : 2} Teachers)
+                                        </span>
+                                      ) : null}
+                                      {!sub.isDoublePeriod && !hasLock && !isMultiTeacher ? (
+                                        <span style={{ fontSize: 11, color: "#94a3b8" }}>Standard</span>
+                                      ) : null}
+                                    </div>
+                                    {streamList.length > 0 ? (
+                                      <div style={{ fontSize: 10, color: "#64748b", marginTop: 2 }}>
+                                        Streams: {streamList.join(", ")}
+                                      </div>
+                                    ) : null}
+                                  </td>
+                                  <td style={{ padding: "8px 12px", textAlign: "right", fontWeight: 700, whiteSpace: "nowrap" }}>
+                                    {sub.classesPerWeek || 4}p ({sub.hoursPerWeek || 4}h/wk)
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Faculty & Ancillary Assignments (5 Clean Columns: Name + Employee ID, Designation, Expertise + Grades, Ancillaries, Workload) */}
+                  {(inspectSubTab === "overview" || inspectSubTab === "faculty") && (() => {
+                    const lvlPub = inspectingYear[inspectLevel]?.publishedSchedule;
+                    const lvlAssigns = lvlPub?.assignments && typeof lvlPub.assignments === "object" ? Object.values(lvlPub.assignments) : [];
+                    const periodDurMins = Number(inspectingYear[inspectLevel]?.config?.periodDuration) || 60;
+                    const slotsByTeacherKey = new Map();
+                    const addSlotCount = (k) => {
+                      const norm = String(k || "").trim().toLowerCase();
+                      if (!norm) return;
+                      slotsByTeacherKey.set(norm, (slotsByTeacherKey.get(norm) || 0) + 1);
+                    };
+                    lvlAssigns.forEach((cell) => {
+                      if (!cell) return;
+                      addSlotCount(cell.teacherId);
+                      addSlotCount(cell.teacherName);
+                      if (Array.isArray(cell.coTeacherIds)) {
+                        cell.coTeacherIds.forEach((cid) => addSlotCount(cid));
+                      }
+                      if (Array.isArray(cell.breakoutAssignments)) {
+                        cell.breakoutAssignments.forEach((b) => {
+                          addSlotCount(b?.teacherId);
+                          addSlotCount(b?.teacherName);
+                        });
+                      }
+                    });
+                    const hasSchedLoadData = lvlAssigns.length > 0;
+
+                    return (
                     <div>
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
                         <h4 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "#1f2c6f" }}>
@@ -4774,65 +6577,837 @@ export default function SchoolProfileSettings() {
                         </div>
                       </div>
 
-                      <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, overflow: "hidden" }}>
+                      <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, overflowX: "auto" }}>
                         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                           <thead>
                             <tr style={{ background: "#f1f5f9", textAlign: "left", color: "#475569" }}>
                               <th style={{ padding: "8px 12px" }}>Teacher Name</th>
                               <th style={{ padding: "8px 12px" }}>Designation</th>
-                              <th style={{ padding: "8px 12px" }}>Specialization (Major)</th>
-                              <th style={{ padding: "8px 12px" }}>Advisory Class</th>
+                              <th style={{ padding: "8px 12px" }}>Subject Expertise & Grades</th>
                               <th style={{ padding: "8px 12px" }}>Ancillary Duties</th>
-                              <th style={{ padding: "8px 12px", textAlign: "right" }}>Max Load</th>
+                              <th style={{ padding: "8px 12px", textAlign: "right" }}>Workload</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {(inspectingYear[inspectLevel]?.faculty || []).map((t, idx) => (
-                              <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                                <td style={{ padding: "8px 12px", fontWeight: 700, color: "#1f2c6f" }}>{t.name}</td>
-                                <td style={{ padding: "8px 12px", color: "#475569" }}>{t.designation}</td>
-                                <td style={{ padding: "8px 12px" }}>
-                                  <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#f1f5f9", color: "#334155" }}>
-                                    {t.major}
-                                  </span>
-                                </td>
-                                <td style={{ padding: "8px 12px", color: "#166534", fontWeight: t.advisoryClass && t.advisoryClass !== "None" ? 700 : 400 }}>
-                                  {t.advisoryClass || "None"}
-                                </td>
-                                <td style={{ padding: "8px 12px" }}>
-                                  {Array.isArray(t.ancillaries) && t.ancillaries.length > 0 ? (
+                            {(inspectingYear[inspectLevel]?.faculty || []).map((t, idx) => {
+                              const empId = t.employeeId || t.id || "—";
+                              const expertiseList =
+                                Array.isArray(t.subjectExpertise) && t.subjectExpertise.length > 0
+                                  ? t.subjectExpertise
+                                  : Array.from(new Set([t.major, t.minor].filter(Boolean)));
+                              const gradeList =
+                                Array.isArray(t.gradeLevelAssignments) && t.gradeLevelAssignments.length > 0
+                                  ? t.gradeLevelAssignments.map((g) => (String(g).startsWith("G") ? g : `G${g}`)).join(", ")
+                                  : inspectLevel === "shs"
+                                    ? "G11–G12"
+                                    : "All Grades";
+                              const rawAncs = Array.isArray(t.ancillaryAssignments)
+                                ? t.ancillaryAssignments
+                                : Array.isArray(t.ancillaries)
+                                  ? t.ancillaries
+                                  : [];
+                              const hasAdvClass = t.advisoryClass && t.advisoryClass !== "None";
+                              const otherAncs = rawAncs.filter(
+                                (a) => !(hasAdvClass && String(a).toLowerCase() === "class adviser")
+                              );
+
+                              const idCount = t.id ? (slotsByTeacherKey.get(String(t.id).trim().toLowerCase()) || 0) : 0;
+                              const empCount = t.employeeId ? (slotsByTeacherKey.get(String(t.employeeId).trim().toLowerCase()) || 0) : 0;
+                              const nameCount = t.name ? (slotsByTeacherKey.get(String(t.name).trim().toLowerCase()) || 0) : 0;
+                              const slotCount = Math.max(idCount, empCount, nameCount);
+                              const assignedHrs = Math.round(((slotCount * periodDurMins) / 60) * 10) / 10;
+                              const maxHrs = t.maxWeeklyHours || 24;
+
+                              return (
+                                <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                                  <td style={{ padding: "8px 12px" }}>
+                                    <div style={{ fontWeight: 700, color: "#1f2c6f" }}>{t.name}</div>
+                                    <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 1 }}>{empId}</div>
+                                  </td>
+                                  <td style={{ padding: "8px 12px", color: "#475569", whiteSpace: "nowrap" }}>
+                                    {t.designation || "—"}
+                                  </td>
+                                  <td style={{ padding: "8px 12px" }}>
                                     <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                                      {t.ancillaries.map((anc, aIdx) => (
+                                      {expertiseList.map((exp, eIdx) => (
+                                        <span key={eIdx} style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#eef2ff", color: "#3730a3" }}>
+                                          {exp}
+                                        </span>
+                                      ))}
+                                    </div>
+                                    <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 3 }}>
+                                      Grades: {gradeList}
+                                    </div>
+                                  </td>
+                                  <td style={{ padding: "8px 12px" }}>
+                                    <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                      {hasAdvClass ? (
+                                        <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#dcfce7", color: "#166534" }}>
+                                          Adviser: {t.advisoryClass}
+                                        </span>
+                                      ) : null}
+                                      {otherAncs.map((anc, aIdx) => (
                                         <span key={aIdx} style={{ fontSize: 10, fontWeight: 700, padding: "2px 6px", borderRadius: 4, background: "#fef3c7", color: "#92400e" }}>
                                           {anc}
                                         </span>
                                       ))}
+                                      {!hasAdvClass && otherAncs.length === 0 ? (
+                                        <span style={{ color: "#94a3b8", fontSize: 11 }}>—</span>
+                                      ) : null}
                                     </div>
-                                  ) : (
-                                    <span style={{ color: "#94a3b8", fontSize: 11 }}>—</span>
-                                  )}
-                                </td>
-                                <td style={{ padding: "8px 12px", textAlign: "right", fontWeight: 700 }}>{t.maxWeeklyHours}h/wk</td>
-                              </tr>
-                            ))}
+                                  </td>
+                                  <td style={{ padding: "8px 12px", textAlign: "right", fontWeight: 700, whiteSpace: "nowrap", color: "#1e293b" }}>
+                                    {hasSchedLoadData ? `${assignedHrs}h / ${maxHrs}h` : `${maxHrs}h max`}
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
-                  {/* Archived Published Schedule Timetable */}
-                  {(inspectSubTab === "overview" || inspectSubTab === "schedules") && (
+                  {/* Archived Published Schedule Timetable — Printable Class & Teacher Program Format */}
+                  {(inspectSubTab === "overview" || inspectSubTab === "schedules") && (() => {
+                    const pubSched = inspectingYear[inspectLevel]?.publishedSchedule;
+                    const assignMap = pubSched?.assignments && typeof pubSched.assignments === "object" ? pubSched.assignments : null;
+                    const assignEntries = assignMap ? Object.entries(assignMap) : [];
+                    const hasFullGrid = assignEntries.length > 0;
+                    const schedSubjects = pubSched?.subjects || inspectingYear[inspectLevel]?.subjects || [];
+                    const schedSectionsRaw = pubSched?.sections || inspectingYear[inspectLevel]?.sections || [];
+                    const levelSectionsList = inspectingYear[inspectLevel]?.sections || [];
+                    const levelFacultyList = inspectingYear[inspectLevel]?.faculty || [];
+                    const inspCfg = inspectingYear[inspectLevel]?.config || {};
+                    const sp = inspectingYear.schoolProfile || profile || {};
+
+                    const isTeacherMode = inspectScheduleMode === "teacher";
+
+                    const sectionOptions = hasFullGrid
+                      ? (schedSectionsRaw.length > 0
+                          ? schedSectionsRaw
+                          : Array.from(new Set(assignEntries.map(([k]) => k.split("|")[0]))).map((sid) => ({
+                              id: sid,
+                              name: sid,
+                            })))
+                      : [];
+                    const activeSectionObj =
+                      sectionOptions.find((s) => s.id === inspectScheduleSectionId || s.name === inspectScheduleSectionId) ||
+                      sectionOptions[0] ||
+                      null;
+                    const activeSectionId = activeSectionObj?.id || "";
+
+                    const resolveSectionDisplayName = (secId, fallbackName) => {
+                      const found = [...schedSectionsRaw, ...levelSectionsList].find(
+                        (s) => s && (s.id === secId || s.name === secId)
+                      );
+                      return found?.name || fallbackName || secId || "Class Section";
+                    };
+
+                    const findTeacherDisplay = (tid, tname) => {
+                      if (tname) return tname;
+                      const found = levelFacultyList.find((f) => f.id === tid || f.employeeId === tid);
+                      return found?.name || tid || "Assigned Teacher";
+                    };
+
+                    // Build Teacher Options list combining faculty roster + any extra IDs present in assignments
+                    const teacherOptMap = new Map();
+                    const seenTeacherNorms = new Set();
+                    levelFacultyList.forEach((f) => {
+                      const optId = f.id || f.employeeId || f.name;
+                      if (!optId) return;
+                      teacherOptMap.set(optId, {
+                        id: optId,
+                        rawId: f.id || "",
+                        employeeId: f.employeeId || f.id || "",
+                        name: f.name || optId,
+                        designation: f.designation || "",
+                        advisoryClass: f.advisoryClass || "None",
+                        maxWeeklyHours: f.maxWeeklyHours || 24,
+                      });
+                      [f.id, f.employeeId, f.name].forEach((k) => {
+                        const norm = String(k || "").trim().toLowerCase();
+                        if (norm) seenTeacherNorms.add(norm);
+                      });
+                    });
+                    if (hasFullGrid) {
+                      const ensureTeacherOption = (tid, tname) => {
+                        const nId = String(tid || "").trim().toLowerCase();
+                        const nName = String(tname || "").trim().toLowerCase();
+                        if ((nId && seenTeacherNorms.has(nId)) || (nName && seenTeacherNorms.has(nName))) return;
+                        const optId = tid || tname;
+                        if (!optId) return;
+                        teacherOptMap.set(optId, {
+                          id: optId,
+                          rawId: tid || "",
+                          employeeId: tid || "",
+                          name: tname || tid || "Assigned Teacher",
+                          designation: "",
+                          advisoryClass: "None",
+                          maxWeeklyHours: 24,
+                        });
+                        if (nId) seenTeacherNorms.add(nId);
+                        if (nName) seenTeacherNorms.add(nName);
+                      };
+                      assignEntries.forEach(([, cell]) => {
+                        if (!cell) return;
+                        ensureTeacherOption(cell.teacherId, cell.teacherName);
+                        if (Array.isArray(cell.coTeacherIds)) {
+                          cell.coTeacherIds.forEach((cid) => ensureTeacherOption(cid, ""));
+                        }
+                        if (Array.isArray(cell.breakoutAssignments)) {
+                          cell.breakoutAssignments.forEach((b) => ensureTeacherOption(b?.teacherId, b?.teacherName));
+                        }
+                      });
+                    }
+                    const teacherOptions = Array.from(teacherOptMap.values()).sort((a, b) =>
+                      String(a.name).localeCompare(String(b.name))
+                    );
+                    const activeTeacherObj =
+                      teacherOptions.find(
+                        (t) =>
+                          t.id === inspectScheduleTeacherId ||
+                          t.employeeId === inspectScheduleTeacherId ||
+                          t.name === inspectScheduleTeacherId
+                      ) ||
+                      teacherOptions[0] ||
+                      null;
+
+                    const matchedMetaSection =
+                      levelSectionsList.find((s) => s.id === activeSectionId || s.name === activeSectionObj?.name) ||
+                      activeSectionObj;
+                    const matchedAdviserFac = levelFacultyList.find(
+                      (f) => f?.advisoryClass && activeSectionObj?.name && String(f.advisoryClass).toLowerCase() === String(activeSectionObj.name).toLowerCase()
+                    );
+                    const sectionAdviserName = matchedAdviserFac?.name || matchedMetaSection?.adviser || "—";
+
+                    const dayMap = inspCfg.dayAssignments || inspCfg.rawConfig?.dayAssignments || {
+                      Monday: "regular",
+                      Tuesday: "regular",
+                      Wednesday: "regular",
+                      Thursday: "regular",
+                      Friday: "shortened",
+                      Saturday: "off",
+                      Sunday: "off",
+                    };
+                    const weekDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+                    const activeDays = weekDays.filter((d) => dayMap[d] && dayMap[d] !== "off");
+                    const displayDays = activeDays.length > 0 ? activeDays : ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+                    const hasShortenedColumn = displayDays.some((d) => dayMap[d] === "shortened");
+
+                    const regTimeline = Array.isArray(inspCfg.scheds) ? inspCfg.scheds : [];
+                    const shortTimeline = Array.isArray(inspCfg.shortenedScheds) ? inspCfg.shortenedScheds : [];
+                    const regInstr = regTimeline.filter((s) => s.type === "instructional");
+                    const shortInstr = shortTimeline.filter((s) => s.type === "instructional");
+                    const regBreaks = inspCfg.breaks || inspCfg.rawConfig?.sessions?.regular?.breaks || {};
+
+                    const slotLookup = new Map((pubSched?.slots || []).map((sl) => [String(sl.id), sl]));
+                    const maxPeriodCount = pubSched?.periodsPerDay || inspCfg.periodsPerDay || 8;
+                    const periodNums = Array.from({ length: maxPeriodCount }, (_, i) => i + 1);
+
+                    const resolveSlotDayAndPeriod = (cell, slotPart) => {
+                      const sl = slotLookup.get(slotPart);
+                      let d = cell?.day || sl?.day || "";
+                      let p = cell?.period ? Number(cell.period) : sl?.period ? Number(sl.period) : null;
+                      if (!d || !p) {
+                        const low = slotPart.toLowerCase();
+                        if (low.includes("mon")) d = "Monday";
+                        else if (low.includes("tue")) d = "Tuesday";
+                        else if (low.includes("wed")) d = "Wednesday";
+                        else if (low.includes("thu")) d = "Thursday";
+                        else if (low.includes("fri")) d = "Friday";
+                        else if (low.includes("sat")) d = "Saturday";
+                        const pm = slotPart.match(/P(\d+)/i) || slotPart.match(/(\d+)$/);
+                        if (pm) p = parseInt(pm[1], 10);
+                      }
+                      return { day: d, period: p };
+                    };
+
+                    const resolveSubjectLabel = (cell) => {
+                      const matchedSub = schedSubjects.find(
+                        (sb) =>
+                          sb &&
+                          (sb.id === cell.subjectId ||
+                            sb.subjectCode === cell.subjectCode ||
+                            sb.subjectCode === cell.subjectId)
+                      );
+                      return cell.subjectName || matchedSub?.subjectName || cell.subjectCode || cell.subjectId || "Subject";
+                    };
+
+                    const buildGridForSection = (secObj) => {
+                      const map = {};
+                      if (!hasFullGrid || !secObj) return map;
+                      const sId = secObj.id || "";
+                      const sName = secObj.name || "";
+                      assignEntries.forEach(([cellKey, cell]) => {
+                        const pipeIdx = cellKey.indexOf("|");
+                        const secPart = pipeIdx > 0 ? cellKey.slice(0, pipeIdx) : "";
+                        const slotPart = pipeIdx > 0 ? cellKey.slice(pipeIdx + 1) : cellKey;
+                        if (secPart !== sId && secPart !== sName) return;
+
+                        const { day: d, period: p } = resolveSlotDayAndPeriod(cell, slotPart);
+                        if (d && p) {
+                          const breakouts = Array.isArray(cell.breakoutAssignments) && cell.breakoutAssignments.length > 0
+                            ? cell.breakoutAssignments.map((b) => ({
+                                stream: b.stream || "Group",
+                                teacher: findTeacherDisplay(b.teacherId, b.teacherName),
+                              }))
+                            : null;
+                          const coNames = Array.isArray(cell.coTeacherIds) && cell.coTeacherIds.length > 0
+                            ? [findTeacherDisplay(cell.teacherId, cell.teacherName), ...cell.coTeacherIds.map((id) => findTeacherDisplay(id, ""))]
+                            : null;
+                          map[`${d}-${p}`] = {
+                            subject: resolveSubjectLabel(cell),
+                            subline: coNames ? coNames.join(", ") : findTeacherDisplay(cell.teacherId, cell.teacherName),
+                            breakouts,
+                          };
+                        }
+                      });
+                      return map;
+                    };
+
+                    const buildGridForTeacher = (tObj) => {
+                      const map = {};
+                      let slotCount = 0;
+                      if (!hasFullGrid || !tObj) return { map, slotCount };
+                      const tKeys = new Set(
+                        [tObj.id, tObj.rawId, tObj.employeeId, tObj.name]
+                          .map((k) => String(k || "").trim().toLowerCase())
+                          .filter(Boolean)
+                      );
+                      const matchesTeacher = (tid, tname) => {
+                        const n1 = String(tid || "").trim().toLowerCase();
+                        const n2 = String(tname || "").trim().toLowerCase();
+                        return (n1 && tKeys.has(n1)) || (n2 && tKeys.has(n2));
+                      };
+
+                      assignEntries.forEach(([cellKey, cell]) => {
+                        if (!cell) return;
+                        let matched = matchesTeacher(cell.teacherId, cell.teacherName) || matchesTeacher(cell.employeeId, "");
+                        let streamLabel = "";
+                        if (!matched && Array.isArray(cell.coTeacherIds)) {
+                          if (cell.coTeacherIds.some((cid) => matchesTeacher(cid, ""))) {
+                            matched = true;
+                          }
+                        }
+                        if (!matched && Array.isArray(cell.breakoutAssignments)) {
+                          const bMatch = cell.breakoutAssignments.find((b) => matchesTeacher(b?.teacherId, b?.teacherName));
+                          if (bMatch) {
+                            matched = true;
+                            streamLabel = bMatch.stream || "";
+                          }
+                        }
+                        if (!matched) return;
+
+                        const pipeIdx = cellKey.indexOf("|");
+                        const secPart = pipeIdx > 0 ? cellKey.slice(0, pipeIdx) : (cell.sectionId || "");
+                        const slotPart = pipeIdx > 0 ? cellKey.slice(pipeIdx + 1) : cellKey;
+                        const { day: d, period: p } = resolveSlotDayAndPeriod(cell, slotPart);
+                        if (d && p) {
+                          slotCount += 1;
+                          const subjBase = resolveSubjectLabel(cell);
+                          map[`${d}-${p}`] = {
+                            subject: streamLabel ? `${subjBase} (${streamLabel})` : subjBase,
+                            subline: resolveSectionDisplayName(secPart, cell.sectionName),
+                            breakouts: null,
+                          };
+                        }
+                      });
+                      return { map, slotCount };
+                    };
+
+                    const teacherBuild = isTeacherMode
+                      ? buildGridForTeacher(activeTeacherObj)
+                      : { map: {}, slotCount: 0 };
+                    const gridLookup = isTeacherMode
+                      ? teacherBuild.map
+                      : buildGridForSection(activeSectionObj);
+                    const teacherSlotCount = teacherBuild.slotCount;
+
+                    const teacherPeriodDur = Number(inspCfg.periodDuration) || 60;
+                    const teacherWeeklyHours = Math.round(((teacherSlotCount * teacherPeriodDur) / 60) * 10) / 10;
+
+                    const lvlSig = sp.signatoriesByLevel?.[inspectLevel] || sp.signatories || {};
+                    const prepList = Array.isArray(lvlSig.preparedBy) ? lvlSig.preparedBy : [];
+                    const regBreakById = new Map(regTimeline.filter((s) => s.type === "break").map((s) => [s.period, s]));
+                    const shortBreakById = new Map(shortTimeline.filter((s) => s.type === "break").map((s) => [s.period, s]));
+
+                    const formatShortTimeSpan = (item, fallback) => {
+                      if (!item) return fallback;
+                      if (item.start12 && item.end12) return `${item.start12} – ${item.end12}`;
+                      return item.time || fallback;
+                    };
+
+                    const handleRunPrint = (batchType = "current") => {
+                      const depedSealSvg = archivedPrintRef.current?.querySelector('[data-seal="deped"]')?.innerHTML || "";
+                      const schoolSealSvg = archivedPrintRef.current?.querySelector('[data-seal="school"]')?.innerHTML || "";
+
+                      const buildSectionSheet = (secObj) => {
+                        const metaSec = levelSectionsList.find((s) => s.id === secObj?.id || s.name === secObj?.name) || secObj;
+                        const advFac = levelFacultyList.find(
+                          (f) => f?.advisoryClass && secObj?.name && String(f.advisoryClass).toLowerCase() === String(secObj.name).toLowerCase()
+                        );
+                        const advName = advFac?.name || metaSec?.adviser || "—";
+                        const clsTag = metaSec?.cluster || metaSec?.classification;
+                        return buildArchivedA4SheetHtml({
+                          isTeacher: false,
+                          metaLeftHtml: `Section: <strong>${escapePrintHtml(secObj?.name || "")}</strong>${clsTag ? ` (${escapePrintHtml(clsTag)})` : ""}`,
+                          metaRightHtml: `Class Adviser: <strong>${escapePrintHtml(advName)}</strong>`,
+                          academicYear: inspectingYear.academicYear,
+                          inspectLevel,
+                          schoolProfile: sp,
+                          displayDays,
+                          hasShortenedColumn,
+                          periodNums,
+                          regInstr,
+                          shortInstr,
+                          regBreaks,
+                          regBreakById,
+                          shortBreakById,
+                          gridLookup: buildGridForSection(secObj),
+                          depedSealSvg,
+                          schoolSealSvg,
+                        });
+                      };
+
+                      const buildTeacherSheet = (tObj) => {
+                        const { map, slotCount } = buildGridForTeacher(tObj);
+                        const tHrs = Math.round(((slotCount * teacherPeriodDur) / 60) * 10) / 10;
+                        const tag = tObj?.designation || tObj?.employeeId;
+                        const advText = tObj?.advisoryClass && tObj.advisoryClass !== "None" ? tObj.advisoryClass : "None";
+                        return buildArchivedA4SheetHtml({
+                          isTeacher: true,
+                          metaLeftHtml: `Teacher: <strong>${escapePrintHtml(tObj?.name || "—")}</strong>${tag ? ` (${escapePrintHtml(tag)})` : ""}`,
+                          metaRightHtml: `Advisory: <strong>${escapePrintHtml(advText)}</strong> • Load: <strong>${tHrs}h / ${tObj?.maxWeeklyHours || 24}h</strong>`,
+                          academicYear: inspectingYear.academicYear,
+                          inspectLevel,
+                          schoolProfile: sp,
+                          displayDays,
+                          hasShortenedColumn,
+                          periodNums,
+                          regInstr,
+                          shortInstr,
+                          regBreaks,
+                          regBreakById,
+                          shortBreakById,
+                          gridLookup: map,
+                          depedSealSvg,
+                          schoolSealSvg,
+                        });
+                      };
+
+                      let sheetsHtml = "";
+                      let title = "Timetable Export";
+                      if (batchType === "current") {
+                        sheetsHtml = isTeacherMode ? buildTeacherSheet(activeTeacherObj) : buildSectionSheet(activeSectionObj);
+                        title = `${isTeacherMode ? `Teacher Program — ${activeTeacherObj?.name || ""}` : `Classroom Program — ${activeSectionObj?.name || ""}`} (${inspectingYear.academicYear})`;
+                      } else if (batchType === "all_mode") {
+                        sheetsHtml = isTeacherMode
+                          ? teacherOptions.map(buildTeacherSheet).join("\n")
+                          : sectionOptions.map(buildSectionSheet).join("\n");
+                        title = `All ${isTeacherMode ? "Teacher" : "Class"} Schedules — S.Y. ${inspectingYear.academicYear}`;
+                      } else {
+                        sheetsHtml = [
+                          ...sectionOptions.map(buildSectionSheet),
+                          ...teacherOptions.map(buildTeacherSheet),
+                        ].join("\n");
+                        title = `All Class & Teacher Schedules — S.Y. ${inspectingYear.academicYear}`;
+                      }
+                      openA4PrintWindow(title, sheetsHtml);
+                    };
+
+                    return (
                     <div>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                      <div className="turotugma-no-print" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
                         <h4 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "#1f2c6f" }}>
-                          Archived Published Schedule Snippet ({inspectLevel.toUpperCase()} • S.Y. {inspectingYear.academicYear})
+                          {inspectingYear.isLiveActivePreview ? "Active" : "Archived"} Printable {isTeacherMode ? "Teacher" : "Classroom"} Program ({inspectLevel.toUpperCase()} • S.Y. {inspectingYear.academicYear})
                         </h4>
-                        <span style={{ fontSize: 11, fontWeight: 700, color: "#166534", background: "#dcfce7", padding: "2px 8px", borderRadius: 6 }}>
-                          Master Schedule Saved
-                        </span>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                          {hasFullGrid && (
+                            <>
+                              <div style={{ display: "inline-flex", background: "#f1f5f9", borderRadius: 7, padding: 2, border: "1px solid #cbd5e1" }}>
+                                {[
+                                  { id: "section", label: "Class Schedule" },
+                                  { id: "teacher", label: "Teacher Schedule" },
+                                ].map((m) => {
+                                  const active = inspectScheduleMode === m.id;
+                                  return (
+                                    <button
+                                      key={m.id}
+                                      type="button"
+                                      onClick={() => setInspectScheduleMode(m.id)}
+                                      style={{
+                                        border: "none",
+                                        borderRadius: 5,
+                                        padding: "4px 10px",
+                                        fontSize: 11.5,
+                                        fontWeight: 700,
+                                        cursor: "pointer",
+                                        background: active ? "#1f2c6f" : "transparent",
+                                        color: active ? "#ffffff" : "#475569",
+                                      }}
+                                    >
+                                      {m.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+
+                              {isTeacherMode ? (
+                                <select
+                                  value={activeTeacherObj?.id || ""}
+                                  onChange={(e) => setInspectScheduleTeacherId(e.target.value)}
+                                  style={{
+                                    padding: "5px 10px",
+                                    borderRadius: 6,
+                                    border: "1px solid #cbd5e1",
+                                    background: "#ffffff",
+                                    color: "#1f2c6f",
+                                    fontSize: 11.5,
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  {teacherOptions.map((tch) => (
+                                    <option key={tch.id} value={tch.id}>
+                                      {tch.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <select
+                                  value={activeSectionId}
+                                  onChange={(e) => setInspectScheduleSectionId(e.target.value)}
+                                  style={{
+                                    padding: "5px 10px",
+                                    borderRadius: 6,
+                                    border: "1px solid #cbd5e1",
+                                    background: "#ffffff",
+                                    color: "#1f2c6f",
+                                    fontSize: 11.5,
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  {sectionOptions.map((sec) => (
+                                    <option key={sec.id} value={sec.id}>
+                                      {sec.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+
+                              <span style={{ fontSize: 11, fontWeight: 700, color: "#166534", background: "#dcfce7", padding: "3px 8px", borderRadius: 6 }}>
+                                {isTeacherMode ? `${teacherSlotCount} Periods (${teacherWeeklyHours}h/wk)` : `${assignEntries.length} Total Slots`}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleRunPrint("current")}
+                                title="Print or Save PDF (A4 Landscape) for this single schedule only"
+                                style={{
+                                  padding: "5px 10px",
+                                  borderRadius: 6,
+                                  border: "none",
+                                  background: "#1f2c6f",
+                                  color: "#ffffff",
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Print This
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRunPrint("all_mode")}
+                                title={`Print or Save PDF (A4 Landscape) for all ${isTeacherMode ? teacherOptions.length + " Teachers" : sectionOptions.length + " Classes"}`}
+                                style={{
+                                  padding: "5px 10px",
+                                  borderRadius: 6,
+                                  border: "1px solid #c7d2fe",
+                                  background: "#eef2ff",
+                                  color: "#1f2c6f",
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Print All {isTeacherMode ? `Teachers (${teacherOptions.length})` : `Classes (${sectionOptions.length})`}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRunPrint("all_both")}
+                                title="Print or Save PDF (A4 Landscape) for all Class Schedules and all Teacher Schedules"
+                                style={{
+                                  padding: "5px 10px",
+                                  borderRadius: 6,
+                                  border: "1px solid #cbd5e1",
+                                  background: "#ffffff",
+                                  color: "#334155",
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Print All (Classes + Teachers)
+                              </button>
+                            </>
+                          )}
+                          {!hasFullGrid && pubSched && (
+                            <span style={{ fontSize: 11, fontWeight: 700, color: "#166534", background: "#dcfce7", padding: "2px 8px", borderRadius: 6 }}>
+                              Master Schedule Saved
+                            </span>
+                          )}
+                        </div>
                       </div>
 
+                      {hasFullGrid ? (
+                        <div style={{ border: "1px solid #cbd5e1", borderRadius: 10, overflowX: "auto", background: "#ffffff" }}>
+                          <div ref={archivedPrintRef} style={{ padding: "18px 22px", minWidth: 720, background: "#ffffff", color: "#000000" }}>
+                            {/* Official DepEd Masthead */}
+                            <div style={{ textAlign: "center", marginBottom: 10 }}>
+                              <div style={{ display: "flex", justifyContent: "center", marginBottom: 3 }}>
+                                <span data-seal="deped"><DepEdOfficialSeal size={42} /></span>
+                              </div>
+                              <div style={{ fontSize: 12, fontFamily: "'Old English Text MT', 'UnifrakturMaguntia', 'Cloister Black', 'Times New Roman', serif", fontWeight: 700, lineHeight: 1.15 }}>
+                                Republic of the Philippines
+                              </div>
+                              <div style={{ fontSize: 15.5, fontFamily: "'Old English Text MT', 'UnifrakturMaguntia', 'Cloister Black', 'Times New Roman', serif", fontWeight: 800, lineHeight: 1.15 }}>
+                                Department of Education
+                              </div>
+                              {inspectLevel !== "shs" && (
+                                <div style={{ fontSize: 11, fontWeight: 600, marginTop: 2 }}>
+                                  {sp.region || "Region II (Cagayan Valley)"}
+                                </div>
+                              )}
+                              <div style={{ fontSize: 11, fontWeight: 600 }}>
+                                {sp.division || "Division of Nueva Vizcaya"} {sp.district ? `• ${sp.district}` : ""}
+                              </div>
+                              <div style={{ fontSize: 13, fontWeight: 800, textTransform: "uppercase", marginTop: 2 }}>
+                                {sp.schoolName || "DIADI NATIONAL HIGH SCHOOL"}
+                              </div>
+                              <div style={{ fontSize: 14, fontWeight: 800, marginTop: 6, letterSpacing: "0.04em" }}>
+                                {isTeacherMode ? "TEACHER CLASS PROGRAM" : "CLASSROOM PROGRAM"}
+                              </div>
+                              <div style={{ fontSize: 11.5, fontWeight: 700, marginTop: 1 }}>
+                                S.Y. {inspectingYear.academicYear}
+                              </div>
+
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 8, paddingTop: 6, borderTop: "1px solid #cbd5e1", fontSize: 11.5, fontWeight: 700 }}>
+                                {isTeacherMode ? (
+                                  <>
+                                    <span>
+                                      Teacher: <strong style={{ textTransform: "uppercase" }}>{activeTeacherObj?.name || "—"}</strong>
+                                      {(activeTeacherObj?.designation || activeTeacherObj?.employeeId)
+                                        ? ` (${activeTeacherObj.designation || activeTeacherObj.employeeId})`
+                                        : ""}
+                                    </span>
+                                    <span>
+                                      Advisory: <strong>{activeTeacherObj?.advisoryClass && activeTeacherObj.advisoryClass !== "None" ? activeTeacherObj.advisoryClass : "None"}</strong> • Load:{" "}
+                                      <strong>{teacherWeeklyHours}h / {activeTeacherObj?.maxWeeklyHours || 24}h</strong>
+                                    </span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <span>
+                                      Section: <strong style={{ textTransform: "uppercase" }}>{activeSectionObj?.name}</strong>
+                                      {(matchedMetaSection?.cluster || matchedMetaSection?.classification) ? ` (${matchedMetaSection.cluster || matchedMetaSection.classification})` : ""}
+                                    </span>
+                                    <span>
+                                      Class Adviser: <strong style={{ textTransform: "uppercase" }}>{sectionAdviserName}</strong>
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Official DepEd Timetable Table */}
+                            <table style={{ width: "100%", borderCollapse: "collapse", border: "2px solid #000000" }}>
+                              <thead>
+                                <tr>
+                                  <th
+                                    colSpan={hasShortenedColumn ? 2 : 1}
+                                    style={{ border: "1px solid #000000", padding: "6px 6px", textAlign: "center", fontWeight: 800, fontSize: 11.5, background: "#8fb6e5", color: "#000000" }}
+                                  >
+                                    TIME
+                                  </th>
+                                  {displayDays.map((dayName) => (
+                                    <th
+                                      key={dayName}
+                                      rowSpan={2}
+                                      style={{ border: "1px solid #000000", padding: "6px 6px", textAlign: "center", fontWeight: 800, fontSize: 11.5, background: "#8fb6e5", color: "#000000", textTransform: "uppercase" }}
+                                    >
+                                      {dayName}
+                                    </th>
+                                  ))}
+                                </tr>
+                                <tr>
+                                  <th style={{ border: "1px solid #000000", padding: "4px 6px", fontWeight: 700, fontSize: 10, background: "#8fb6e5", color: "#000000", textAlign: "center" }}>
+                                    REGULAR
+                                  </th>
+                                  {hasShortenedColumn && (
+                                    <th style={{ border: "1px solid #000000", padding: "4px 6px", fontWeight: 700, fontSize: 10, background: "#8fb6e5", color: "#000000", textAlign: "center" }}>
+                                      SHORTENED
+                                    </th>
+                                  )}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                <tr>
+                                  <td style={{ border: "1px solid #000000", padding: "5px 6px", fontWeight: 700, fontSize: 10.5, textAlign: "center", background: "#f8fafc", whiteSpace: "nowrap" }}>
+                                    7:00 – 7:30
+                                  </td>
+                                  {hasShortenedColumn && (
+                                    <td style={{ border: "1px solid #000000", padding: "5px 6px", fontWeight: 700, fontSize: 10.5, textAlign: "center", background: "#f8fafc", whiteSpace: "nowrap" }}>
+                                      7:00 – 7:30
+                                    </td>
+                                  )}
+                                  <td
+                                    colSpan={displayDays.length}
+                                    style={{ border: "1px solid #000000", padding: "6px", background: "#f5b301", color: "#000000", fontWeight: 800, fontSize: 11, textAlign: "center", letterSpacing: 0.8 }}
+                                  >
+                                    FLAG RAISING CEREMONY (MONDAY)
+                                  </td>
+                                </tr>
+
+                                {periodNums.map((pNum) => {
+                                  const rSlot = regInstr.find((s) => Number(s.period) === pNum);
+                                  const sSlot = shortInstr.find((s) => Number(s.period) === pNum);
+                                  const morningAfter = regBreaks.morning?.enabled !== false ? Number(regBreaks.morning?.afterPeriod || 2) : -1;
+                                  const lunchAfter = regBreaks.lunch?.enabled !== false ? Number(regBreaks.lunch?.afterPeriod || 4) : -1;
+                                  const afternoonAfter = regBreaks.afternoon?.enabled ? Number(regBreaks.afternoon?.afterPeriod || 6) : -1;
+
+                                  const breakRow = (bKey, labelText, fallbackReg, fallbackShort) => (
+                                    <tr>
+                                      <td style={{ border: "1px solid #000000", padding: "4px 6px", fontWeight: 700, fontSize: 10, textAlign: "center", background: "#f8fafc", whiteSpace: "nowrap" }}>
+                                        {formatShortTimeSpan(regBreakById.get(bKey), fallbackReg)}
+                                      </td>
+                                      {hasShortenedColumn && (
+                                        <td style={{ border: "1px solid #000000", padding: "4px 6px", fontWeight: 700, fontSize: 10, textAlign: "center", background: "#f8fafc", whiteSpace: "nowrap" }}>
+                                          {formatShortTimeSpan(shortBreakById.get(bKey), fallbackShort)}
+                                        </td>
+                                      )}
+                                      <td
+                                        colSpan={displayDays.length}
+                                        style={{ border: "1px solid #000000", padding: "5px", background: "#f5b301", color: "#000000", fontWeight: 800, fontSize: 10.5, textAlign: "center", letterSpacing: 1 }}
+                                      >
+                                        {labelText}
+                                      </td>
+                                    </tr>
+                                  );
+
+                                  return (
+                                    <React.Fragment key={pNum}>
+                                      <tr>
+                                        <td style={{ border: "1px solid #000000", padding: "7px 6px", fontWeight: 700, fontSize: 10.5, textAlign: "center", background: "#f8fafc", whiteSpace: "nowrap" }}>
+                                          {formatShortTimeSpan(rSlot, `Period ${pNum}`)}
+                                        </td>
+                                        {hasShortenedColumn && (
+                                          <td style={{ border: "1px solid #000000", padding: "7px 6px", fontWeight: 700, fontSize: 10.5, textAlign: "center", background: "#f8fafc", whiteSpace: "nowrap" }}>
+                                            {sSlot ? formatShortTimeSpan(sSlot, "—") : "—"}
+                                          </td>
+                                        )}
+                                        {displayDays.map((dayName) => {
+                                          const entry = gridLookup[`${dayName}-${pNum}`];
+                                          return (
+                                            <td
+                                              key={dayName}
+                                              style={{ border: "1px solid #000000", padding: "6px 5px", textAlign: "center", verticalAlign: "middle", background: "#ffffff" }}
+                                            >
+                                              {entry ? (
+                                                <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+                                                  <div style={{ fontWeight: 800, fontSize: 11, color: "#000000", textTransform: "uppercase", lineHeight: 1.15 }}>
+                                                    {entry.subject}
+                                                  </div>
+                                                  {entry.breakouts ? (
+                                                    <div style={{ fontSize: 8.5, fontWeight: 600, color: "#222222", textTransform: "uppercase", lineHeight: 1.15 }}>
+                                                      {entry.breakouts.map((b, bIdx) => (
+                                                        <div key={bIdx}><strong>{b.stream}:</strong> {b.teacher}</div>
+                                                      ))}
+                                                    </div>
+                                                  ) : (
+                                                    <div style={{ fontSize: 9.5, fontWeight: 600, color: "#222222", textTransform: "uppercase", lineHeight: 1.15 }}>
+                                                      {entry.subline}
+                                                    </div>
+                                                  )}
+                                                </div>
+                                              ) : (
+                                                <span style={{ color: "#94a3b8", fontSize: 10 }}>—</span>
+                                              )}
+                                            </td>
+                                          );
+                                        })}
+                                      </tr>
+                                      {pNum === morningAfter && breakRow("break-morning", "RECESS / MORNING BREAK", "9:30 – 9:50", "9:00 – 9:15")}
+                                      {pNum === lunchAfter && breakRow("break-lunch", "LUNCH BREAK", "11:50 – 12:50", "10:45 – 11:35")}
+                                      {pNum === afternoonAfter && breakRow("break-afternoon", "AFTERNOON BREAK", "2:50 – 3:00", "—")}
+                                    </React.Fragment>
+                                  );
+                                })}
+
+                                <tr>
+                                  <td style={{ border: "1px solid #000000", padding: "5px 6px", fontWeight: 700, fontSize: 10, textAlign: "center", background: "#f8fafc" }}>
+                                    END
+                                  </td>
+                                  {hasShortenedColumn && (
+                                    <td style={{ border: "1px solid #000000", padding: "5px 6px", fontWeight: 700, fontSize: 10, textAlign: "center", background: "#f8fafc" }}>
+                                      END
+                                    </td>
+                                  )}
+                                  <td
+                                    colSpan={displayDays.length}
+                                    style={{ border: "1px solid #000000", padding: "6px", background: "#f5b301", color: "#000000", fontWeight: 800, fontSize: 11, textAlign: "center", letterSpacing: 1 }}
+                                  >
+                                    ROOM MAINTENANCE & ZONE IMPROVEMENT
+                                  </td>
+                                </tr>
+                              </tbody>
+                            </table>
+
+                            {/* Official DepEd 2-Row Signatories Block */}
+                            <div style={{ marginTop: 10, paddingTop: 8, borderTop: "1px solid #cbd5e1", fontSize: 10 }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, marginBottom: 8 }}>
+                                <div style={{ flex: 1 }}>
+                                  <div style={{ fontWeight: 700, color: "#111111", marginBottom: 4 }}>Prepared by:</div>
+                                  <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.max(1, prepList.length)}, 1fr)`, gap: 8, textAlign: "center" }}>
+                                    {prepList.length > 0 ? (
+                                      prepList.map((p, pIdx) => (
+                                        <div key={pIdx}>
+                                          <div style={{ fontWeight: 800, textTransform: "uppercase", textDecoration: "underline", fontSize: 9.5, lineHeight: 1.15 }}>{p.name}</div>
+                                          <div style={{ fontSize: 8.5, fontWeight: 600, color: "#334155", marginTop: 2 }}>{p.title}</div>
+                                        </div>
+                                      ))
+                                    ) : (
+                                      <div>—</div>
+                                    )}
+                                  </div>
+                                </div>
+                                <div style={{ width: 205, flexShrink: 0, textAlign: "center" }}>
+                                  <div style={{ fontWeight: 700, color: "#111111", marginBottom: 4, textAlign: "left" }}>Conformed:</div>
+                                  <div style={{ fontWeight: 800, textTransform: "uppercase", textDecoration: "underline", fontSize: 9.5, lineHeight: 1.15 }}>{lvlSig.conformed?.name || "—"}</div>
+                                  <div style={{ fontSize: 8.5, fontWeight: 600, color: "#334155", marginTop: 2 }}>{lvlSig.conformed?.title || ""}</div>
+                                </div>
+                              </div>
+                              <div style={{ display: "flex", justifyContent: "space-around", alignItems: "flex-start", gap: 24, marginTop: 4 }}>
+                                <div style={{ textAlign: "center", minWidth: 195 }}>
+                                  <div style={{ fontWeight: 700, color: "#111111", marginBottom: 4 }}>Recommending Approval:</div>
+                                  <div style={{ fontWeight: 800, textTransform: "uppercase", textDecoration: "underline", fontSize: 9.5, lineHeight: 1.15 }}>{lvlSig.recommendingApproval?.name || sp.schoolHeadName || "—"}</div>
+                                  <div style={{ fontSize: 8.5, fontWeight: 600, color: "#334155", marginTop: 2 }}>{lvlSig.recommendingApproval?.title || sp.schoolHeadTitle || ""}</div>
+                                </div>
+                                <div style={{ textAlign: "center", minWidth: 195 }}>
+                                  <div style={{ fontWeight: 700, color: "#111111", marginBottom: 4 }}>Approved:</div>
+                                  <div style={{ fontWeight: 800, textTransform: "uppercase", textDecoration: "underline", fontSize: 9.5, lineHeight: 1.15 }}>{lvlSig.approved?.name || "—"}</div>
+                                  <div style={{ fontSize: 8.5, fontWeight: 600, color: "#334155", marginTop: 2 }}>{lvlSig.approved?.title || ""}</div>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div style={{ marginTop: 8, paddingTop: 5, borderTop: "1.2px solid #000000", display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 9, color: "#334155" }}>
+                              <span>{sp.address || "Poblacion, Diadi, Nueva Vizcaya"} {sp.email ? `• ${sp.email}` : ""}</span>
+                              <span data-seal="school"><SchoolOfficialSeal size={30} schoolName={sp.schoolName} /></span>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
                       <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, overflow: "hidden" }}>
                         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                           <thead>
@@ -4846,55 +7421,149 @@ export default function SchoolProfileSettings() {
                             </tr>
                           </thead>
                           <tbody>
-                            {(inspectingYear[inspectLevel]?.publishedSchedule?.timetableSnippet || []).map((item, idx) => (
-                              <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                                <td style={{ padding: "8px 12px", fontWeight: 700 }}>{item.day}</td>
-                                <td style={{ padding: "8px 12px" }}>Period {item.period}</td>
-                                <td style={{ padding: "8px 12px", color: "#64748b" }}>{item.time}</td>
-                                <td style={{ padding: "8px 12px", fontWeight: 700, color: "#1e40af" }}>{item.subject}</td>
-                                <td style={{ padding: "8px 12px", color: "#166534" }}>{item.teacher}</td>
-                                <td style={{ padding: "8px 12px", fontWeight: 600 }}>{item.section}</td>
+                            {(pubSched?.timetableSnippet || []).length > 0 ? (
+                              (pubSched?.timetableSnippet || []).map((item, idx) => (
+                                <tr key={idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                                  <td style={{ padding: "8px 12px", fontWeight: 700 }}>{item.day}</td>
+                                  <td style={{ padding: "8px 12px" }}>Period {item.period}</td>
+                                  <td style={{ padding: "8px 12px", color: "#64748b" }}>{item.time}</td>
+                                  <td style={{ padding: "8px 12px", fontWeight: 700, color: "#1e40af" }}>{item.subject}</td>
+                                  <td style={{ padding: "8px 12px", color: "#166534" }}>{item.teacher}</td>
+                                  <td style={{ padding: "8px 12px", fontWeight: 600 }}>{item.section}</td>
+                                </tr>
+                              ))
+                            ) : (
+                              <tr>
+                                <td colSpan={6} style={{ padding: "14px 12px", textAlign: "center", color: "#64748b" }}>
+                                  {pubSched
+                                    ? "Published timetable stored without per-slot grid entries."
+                                    : "No published timetable was recorded for this level in this school year."}
+                                </td>
                               </tr>
-                            ))}
+                            )}
                           </tbody>
                         </table>
                       </div>
+                      )}
                     </div>
-                  )}
+                    );
+                  })()}
 
-                  {/* Scheduling Configuration & Scheds */}
-                  {(inspectSubTab === "overview" || inspectSubTab === "schedules") && (
+                  {/* Complete Saved Scheduling Configurations & Constraints */}
+                  {(inspectSubTab === "overview" || inspectSubTab === "schedules") && (() => {
+                    const inspCfg = inspectingYear[inspectLevel]?.config || {};
+                    const rawCfg = inspCfg.rawConfig || {};
+                    const regBreaks = rawCfg?.sessions?.regular?.breaks || inspCfg.breaks || {};
+                    const shortBreaks = rawCfg?.sessions?.shortened?.breaks || inspCfg.shortenedBreaks || regBreaks;
+                    const constraints = rawCfg.constraints || inspCfg.constraints || {};
+                    const dayAssignments = rawCfg.dayAssignments || inspCfg.dayAssignments || {};
+                    const sp = inspectingYear.schoolProfile || {};
+
+                    const formatBreakSummary = (bMap, defMorning = 20, defLunch = 60, defAft = 10) =>
+                      [
+                        bMap?.morning?.enabled !== false ? `Recess ${bMap?.morning?.duration || defMorning}m (after P${bMap?.morning?.afterPeriod || 2})` : null,
+                        bMap?.lunch?.enabled !== false ? `Lunch ${bMap?.lunch?.duration || defLunch}m (after P${bMap?.lunch?.afterPeriod || 4})` : null,
+                        bMap?.afternoon?.enabled ? `Afternoon ${bMap?.afternoon?.duration || defAft}m (after P${bMap?.afternoon?.afterPeriod || 6})` : null,
+                      ].filter(Boolean).join(", ") || "No breaks enabled";
+
+                    return (
                     <div>
                       <h4 style={{ margin: "0 0 8px", fontSize: 14, fontWeight: 800, color: "#1f2c6f" }}>
-                        {inspectLevel.toUpperCase()} Scheduling Configuration & Bell Timings
+                        {inspectLevel.toUpperCase()} Complete Saved Scheduling Configurations
                       </h4>
                       <div style={{ background: "#f8fafc", padding: 14, borderRadius: 8, border: "1px solid #e2e8f0", display: "flex", flexDirection: "column", gap: 12 }}>
-                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10, fontSize: 12 }}>
-                          <div>
-                            <span style={{ color: "#64748b", display: "block" }}>Operating Hours:</span>
-                            <strong style={{ color: "#1e293b" }}>{inspectingYear[inspectLevel]?.config?.schoolStartTime} – {inspectingYear[inspectLevel]?.config?.schoolEndTime}</strong>
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10, fontSize: 12 }}>
+                          <div style={{ background: "#ffffff", padding: "8px 10px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                            <span style={{ color: "#64748b", display: "block" }}>Operating Hours & Shift Mode</span>
+                            <strong style={{ color: "#1e293b" }}>
+                              {inspCfg.schoolStartTime || "07:30"} – {inspCfg.schoolEndTime || "16:50"} • {sp.shiftMode === "double_shift" ? "Double Shift" : "Single Shift"}
+                            </strong>
                           </div>
-                          <div>
-                            <span style={{ color: "#64748b", display: "block" }}>Regular Period Duration:</span>
-                            <strong style={{ color: "#1e293b" }}>{inspectingYear[inspectLevel]?.config?.periodDuration} minutes (8 Periods/Day)</strong>
+                          <div style={{ background: "#ffffff", padding: "8px 10px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                            <span style={{ color: "#64748b", display: "block" }}>Regular Session</span>
+                            <strong style={{ color: "#1e293b" }}>
+                              {rawCfg?.sessions?.regular?.duration || inspCfg.periodDuration || 60}m × {rawCfg?.sessions?.regular?.manualPeriodCount || inspCfg.periodsPerDay || 8} periods/day
+                            </strong>
+                            <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 2 }}>{formatBreakSummary(regBreaks)}</div>
                           </div>
-                          <div>
-                            <span style={{ color: "#64748b", display: "block" }}>Shortened Session:</span>
-                            <strong style={{ color: "#1e293b" }}>{inspectingYear[inspectLevel]?.config?.shortenedDuration} minutes (Friday)</strong>
-                          </div>
-                          <div>
-                            <span style={{ color: "#64748b", display: "block" }}>Scheduled Breaks:</span>
-                            <strong style={{ color: "#1e293b" }}>Recess 20m, Lunch 60m, Break 10m</strong>
+                          <div style={{ background: "#ffffff", padding: "8px 10px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                            <span style={{ color: "#64748b", display: "block" }}>Shortened Session</span>
+                            <strong style={{ color: "#1e293b" }}>
+                              {rawCfg?.sessions?.shortened?.duration || inspCfg.shortenedDuration || 45}m × {rawCfg?.sessions?.shortened?.manualPeriodCount || inspCfg.shortenedPeriodsPerDay || 6} periods/day
+                            </strong>
+                            <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 2 }}>{formatBreakSummary(shortBreaks, 15, 50, 10)}</div>
                           </div>
                         </div>
 
-                        {Array.isArray(inspectingYear[inspectLevel]?.config?.scheds) && (
+                        {/* Day Assignments Mon-Sun */}
+                        {Object.keys(dayAssignments).length > 0 && (
                           <div style={{ borderTop: "1px dashed #cbd5e1", paddingTop: 10 }}>
                             <span style={{ fontSize: 11.5, fontWeight: 700, color: "#334155", display: "block", marginBottom: 6 }}>
-                              Daily Scheds Timeline Structure:
+                              Day Assignments (Monday – Sunday):
                             </span>
                             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                              {inspectingYear[inspectLevel].config.scheds.map((s, sIdx) => (
+                              {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((d) => {
+                                const mode = dayAssignments[d] || "off";
+                                const badgeStyle =
+                                  mode === "regular"
+                                    ? { bg: "#eef2ff", color: "#1e40af", border: "#c7d2fe" }
+                                    : mode === "shortened"
+                                      ? { bg: "#fef3c7", color: "#92400e", border: "#fde68a" }
+                                      : { bg: "#f1f5f9", color: "#64748b", border: "#e2e8f0" };
+                                return (
+                                  <span
+                                    key={d}
+                                    style={{ fontSize: 10.5, fontWeight: 700, padding: "3px 8px", borderRadius: 6, background: badgeStyle.bg, color: badgeStyle.color, border: `1px solid ${badgeStyle.border}` }}
+                                  >
+                                    {d.slice(0, 3)}: {mode.toUpperCase()}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Scheduling Constraints & Policies */}
+                        <div style={{ borderTop: "1px dashed #cbd5e1", paddingTop: 10 }}>
+                          <span style={{ fontSize: 11.5, fontWeight: 700, color: "#334155", display: "block", marginBottom: 6 }}>
+                            Saved Scheduling Constraints & Solver Policies:
+                          </span>
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(195px, 1fr))", gap: 8, fontSize: 11 }}>
+                            <div style={{ background: "#ffffff", padding: "6px 9px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                              <strong>Assignment Policy:</strong> {constraints.teacherAssignmentPolicy || "consolidated_balanced"}
+                            </div>
+                            <div style={{ background: "#ffffff", padding: "6px 9px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                              <strong>Max Teaching Load:</strong> {constraints.enforceMaxLoadCap !== false ? `${constraints.maxTeachingLoadCap || 24}h/wk` : "Disabled"}
+                            </div>
+                            <div style={{ background: "#ffffff", padding: "6px 9px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                              <strong>DO 005 Credits:</strong> {constraints.applyDO005AdvisoryAncillaryCredits !== false ? "Enabled" : "Disabled"}
+                            </div>
+                            <div style={{ background: "#ffffff", padding: "6px 9px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                              <strong>Max Subject Preps:</strong> {constraints.enforceMaxPreparations !== false ? `${constraints.maxDistinctPreparations || 3} distinct` : "Disabled"}
+                            </div>
+                            <div style={{ background: "#ffffff", padding: "6px 9px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                              <strong>Flag Ceremony:</strong> {constraints.flagCeremonyDay || "Monday"} • P{constraints.flagCeremonyPeriod || 1}
+                            </div>
+                            <div style={{ background: "#ffffff", padding: "6px 9px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                              <strong>Rule Toggles:</strong>{" "}
+                              {[
+                                constraints.enforceNoDoubleBooking !== false ? "No Double-Book" : null,
+                                constraints.enforceUnavailablePeriods !== false ? "Teacher Blocks" : null,
+                                constraints.enforceExpertiseAndGradeMatch !== false ? "Expertise Match" : null,
+                                constraints.enforceFixedPeriods !== false ? "Fixed Slots" : null,
+                                constraints.enforceStudentCoreBalance !== false ? "Core Balance" : null,
+                              ].filter(Boolean).join(" • ")}
+                            </div>
+                          </div>
+                        </div>
+
+                        {Array.isArray(inspCfg.scheds) && (
+                          <div style={{ borderTop: "1px dashed #cbd5e1", paddingTop: 10 }}>
+                            <span style={{ fontSize: 11.5, fontWeight: 700, color: "#334155", display: "block", marginBottom: 6 }}>
+                              Regular Daily Schedules Timeline:
+                            </span>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                              {inspCfg.scheds.map((s, sIdx) => (
                                 <div
                                   key={sIdx}
                                   style={{
@@ -4915,6 +7584,128 @@ export default function SchoolProfileSettings() {
                         )}
                       </div>
                     </div>
+                    );
+                  })()}
+
+                  {/* OTHER INFOS: Section Naming Themes Library (Scheme Data), Signatories & Teacher Restrictions */}
+                  {(inspectSubTab === "overview" || inspectSubTab === "other") && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                      {/* Section Naming Themes Vocabulary Library */}
+                      <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 14 }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                          <div>
+                            <h4 style={{ margin: 0, fontSize: 13.5, fontWeight: 800, color: "#1f2c6f" }}>
+                              Section Naming Themes Library (Saved Scheme Data)
+                            </h4>
+                            <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                              Full reusable naming schemes and section vocabularies archived for this school year.
+                            </div>
+                          </div>
+                          <span style={{ fontSize: 11, fontWeight: 700, color: "#4338ca", background: "#eef2ff", padding: "2px 8px", borderRadius: 6 }}>
+                            {Object.keys(inspectingYear.namingSchemes || {}).length} Themes Saved
+                          </span>
+                        </div>
+
+                        {Object.keys(inspectingYear.namingSchemes || {}).length > 0 ? (
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 10 }}>
+                            {Object.entries(inspectingYear.namingSchemes || {}).map(([schemeName, words]) => (
+                              <div key={schemeName} style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 8, padding: "10px 12px" }}>
+                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                                  <span style={{ fontSize: 12, fontWeight: 800, color: "#1f2c6f" }}>{schemeName}</span>
+                                  <span style={{ fontSize: 10.5, fontWeight: 700, color: "#475569", background: "#f1f5f9", padding: "1px 6px", borderRadius: 4 }}>
+                                    {Array.isArray(words) ? words.length : 0} names
+                                  </span>
+                                </div>
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                  {(Array.isArray(words) ? words : []).map((w, wIdx) => (
+                                    <span key={wIdx} style={{ fontSize: 10.5, padding: "2px 6px", borderRadius: 4, background: "#f8fafc", border: "1px solid #e2e8f0", color: "#334155", fontWeight: 600 }}>
+                                      {w}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: 12, color: "#64748b" }}>
+                            No custom naming scheme library recorded for this snapshot.
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Archived School Profile & Signatories */}
+                      {inspectingYear.schoolProfile && (
+                        <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 14 }}>
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+                            <h4 style={{ margin: 0, fontSize: 13.5, fontWeight: 800, color: "#1f2c6f" }}>
+                              Archived School Profile & Approval Signatories
+                            </h4>
+                            <span style={{ fontSize: 11, fontWeight: 700, color: "#475569" }}>
+                              {inspectingYear.schoolProfile.schoolName || "Diadi National High School"}
+                              {inspectingYear.schoolProfile.schoolId ? ` (ID: ${inspectingYear.schoolProfile.schoolId})` : ""}
+                            </span>
+                          </div>
+                          {(() => {
+                            const sp = inspectingYear.schoolProfile;
+                            const lvlSig = sp.signatoriesByLevel?.[inspectLevel] || sp.signatories || {};
+                            const prepNames = Array.isArray(lvlSig.preparedBy)
+                              ? lvlSig.preparedBy.map((p) => p?.name).filter(Boolean).join(", ")
+                              : "";
+                            return (
+                              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 10, fontSize: 11.5 }}>
+                                <div style={{ background: "#ffffff", padding: "8px 10px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                                  <span style={{ color: "#64748b", display: "block" }}>School Head / Principal</span>
+                                  <strong style={{ color: "#1e293b" }}>{sp.schoolHeadName || lvlSig.recommendingApproval?.name || "—"}</strong>
+                                </div>
+                                <div style={{ background: "#ffffff", padding: "8px 10px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                                  <span style={{ color: "#64748b", display: "block" }}>Conformed / Reviewed By</span>
+                                  <strong style={{ color: "#1e293b" }}>{lvlSig.conformed?.name || "—"}</strong>
+                                </div>
+                                <div style={{ background: "#ffffff", padding: "8px 10px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                                  <span style={{ color: "#64748b", display: "block" }}>Approving Authority</span>
+                                  <strong style={{ color: "#1e293b" }}>{lvlSig.approved?.name || "—"}</strong>
+                                </div>
+                                <div style={{ background: "#ffffff", padding: "8px 10px", borderRadius: 6, border: "1px solid #e2e8f0" }}>
+                                  <span style={{ color: "#64748b", display: "block" }}>Prepared By ({inspectLevel.toUpperCase()})</span>
+                                  <strong style={{ color: "#1e293b" }}>{prepNames || "—"}</strong>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      )}
+
+                      {/* Teacher Unavailable Periods Summary */}
+                      <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 14 }}>
+                        <h4 style={{ margin: "0 0 6px", fontSize: 13.5, fontWeight: 800, color: "#1f2c6f" }}>
+                          Faculty Scheduling Restrictions & Unavailable Periods
+                        </h4>
+                        {(() => {
+                          const unavailObj = inspectingYear.unavailablePeriods || {};
+                          const entries = Object.entries(unavailObj).filter(([, list]) => Array.isArray(list) && list.length > 0);
+                          if (entries.length === 0) {
+                            return (
+                              <div style={{ fontSize: 12, color: "#64748b" }}>
+                                No blocked teacher-period restrictions recorded for this school year (all faculty open for full bell window).
+                              </div>
+                            );
+                          }
+                          const facList = inspectingYear[inspectLevel]?.faculty || [];
+                          return (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                              {entries.map(([tid, slotsArr]) => {
+                                const fac = facList.find((f) => f.id === tid || f.employeeId === tid);
+                                return (
+                                  <span key={tid} style={{ fontSize: 11, fontWeight: 600, padding: "4px 9px", borderRadius: 6, background: "#ffffff", border: "1px solid #cbd5e1", color: "#334155" }}>
+                                    <strong>{fac?.name || tid}:</strong> {slotsArr.length} blocked slot{slotsArr.length === 1 ? "" : "s"}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    </div>
                   )}
                 </div>
 
@@ -4928,30 +7719,32 @@ export default function SchoolProfileSettings() {
                     Close
                   </button>
 
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const targetYear = inspectingYear;
-                        setInspectingYear(null);
-                        setReuseModalYear(targetYear);
-                        setReuseTargetLevel(inspectLevel);
-                        setReuseOptions({ sections: true, themes: true, subjects: true, faculty: true, ancillaries: true, configs: true, schedules: true });
-                      }}
-                      style={{
-                        padding: "8px 16px",
-                        borderRadius: 6,
-                        border: "none",
-                        background: "linear-gradient(135deg, #3B4197 0%, #2563eb 100%)",
-                        color: "#ffffff",
-                        fontWeight: 700,
-                        fontSize: 12,
-                        cursor: "pointer",
-                      }}
-                    >
-                      Reuse This Year's Data ({inspectLevel.toUpperCase()})
-                    </button>
-                  </div>
+                  {!inspectingYear.isLiveActivePreview && (
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetYear = inspectingYear;
+                          setInspectingYear(null);
+                          setReuseModalYear(targetYear);
+                          setReuseTargetLevel(inspectLevel);
+                          setReuseOptions({ sections: true, themes: true, subjects: true, faculty: true, ancillaries: true, configs: true, schedules: true });
+                        }}
+                        style={{
+                          padding: "8px 16px",
+                          borderRadius: 6,
+                          border: "none",
+                          background: "#1f2c6f",
+                          color: "#ffffff",
+                          fontWeight: 700,
+                          fontSize: 12,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Reuse This Year&apos;s Data ({inspectLevel.toUpperCase()})
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -5105,14 +7898,18 @@ export default function SchoolProfileSettings() {
                         </span>
                       </label>
 
-                      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "#1e293b", cursor: "pointer" }}>
+                      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: reuseOptions.faculty ? "#1e293b" : "#94a3b8", cursor: reuseOptions.faculty ? "pointer" : "not-allowed" }}>
                         <input
                           type="checkbox"
-                          checked={reuseOptions.ancillaries}
+                          disabled={!reuseOptions.faculty}
+                          checked={Boolean(reuseOptions.faculty && reuseOptions.ancillaries)}
                           onChange={(e) => setReuseOptions((prev) => ({ ...prev, ancillaries: e.target.checked }))}
                         />
                         <span>
-                          <strong>Ancillary Duties & Advisory Assignments</strong> (copies class advisers and committee coordinators)
+                          <strong>Ancillary Duties & Advisory Assignments</strong>{" "}
+                          {reuseOptions.faculty
+                            ? "(copies class advisers and committee coordinators)"
+                            : "(Requires Teachers & Faculty Roster)"}
                         </span>
                       </label>
 
@@ -5134,7 +7931,7 @@ export default function SchoolProfileSettings() {
                           onChange={(e) => setReuseOptions((prev) => ({ ...prev, schedules: e.target.checked }))}
                         />
                         <span>
-                          <strong>Published Master Schedules (Scheds)</strong> (restores complete published timetable into active system)
+                          <strong>Published Master Schedules</strong> (restores complete published timetable into active system)
                         </span>
                       </label>
                     </div>
@@ -5143,10 +7940,25 @@ export default function SchoolProfileSettings() {
                   <div style={{ padding: "10px 12px", background: "#fef3c7", border: "1px solid #fde68a", borderRadius: 8, fontSize: 11.5, color: "#92400e" }}>
                     Notice: Carrying over data will import these selected categories into your active system for S.Y. {profile.academicYear}.
                   </div>
+                  {confirmFullRollover && (
+                    <div style={{ padding: "10px 12px", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: 8, fontSize: 11.5, color: "#991b1b", fontWeight: 600 }}>
+                      Confirm Full Rollover ({(profile.offeredLevels === "jhs_only" ? "JHS" : profile.offeredLevels === "shs_only" ? "SHS" : reuseTargetLevel).toUpperCase()}): This will overwrite active sections, subjects, faculty, bell configs, and published schedules with S.Y. {reuseModalYear.academicYear} data.
+                    </div>
+                  )}
                 </div>
 
                 {/* Footer */}
-                <div style={{ padding: "14px 22px", background: "#f8fafc", borderTop: "1px solid #e2e8f0", display: "flex", justifyContent: "space-between" }}>
+                {(() => {
+                  const hasAnyReuseCategory = Boolean(
+                    reuseOptions.sections ||
+                    reuseOptions.themes ||
+                    reuseOptions.subjects ||
+                    reuseOptions.faculty ||
+                    reuseOptions.configs ||
+                    reuseOptions.schedules
+                  );
+                  return (
+                <div style={{ padding: "14px 22px", background: "#f8fafc", borderTop: "1px solid #e2e8f0", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                   <button
                     type="button"
                     onClick={() => setReuseModalYear(null)}
@@ -5155,46 +7967,87 @@ export default function SchoolProfileSettings() {
                     Cancel
                   </button>
 
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleFullRollover(reuseModalYear);
-                        setReuseModalYear(null);
-                      }}
-                      style={{
-                        padding: "8px 14px",
-                        borderRadius: 6,
-                        border: "1px solid #16a34a",
-                        background: "#f0fdf4",
-                        color: "#166534",
-                        fontWeight: 700,
-                        fontSize: 12,
-                        cursor: "pointer",
-                      }}
-                      title="Perform a complete one-step rollover of all data"
-                    >
-                      Full Rollover
-                    </button>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    {!confirmFullRollover ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmFullRollover(true)}
+                        style={{
+                          padding: "8px 14px",
+                          borderRadius: 6,
+                          border: "1px solid #16a34a",
+                          background: "#f0fdf4",
+                          color: "#166534",
+                          fontWeight: 700,
+                          fontSize: 12,
+                          cursor: "pointer",
+                        }}
+                        title="Perform a complete one-step rollover of all data"
+                      >
+                        Full Rollover
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmFullRollover(false)}
+                          style={{
+                            padding: "8px 12px",
+                            borderRadius: 6,
+                            border: "1px solid #cbd5e1",
+                            background: "#ffffff",
+                            color: "#475569",
+                            fontWeight: 700,
+                            fontSize: 12,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Back
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleFullRollover(reuseModalYear);
+                            setConfirmFullRollover(false);
+                            setReuseModalYear(null);
+                          }}
+                          style={{
+                            padding: "8px 14px",
+                            borderRadius: 6,
+                            border: "none",
+                            background: "#dc2626",
+                            color: "#ffffff",
+                            fontWeight: 800,
+                            fontSize: 12,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Confirm Full Rollover
+                        </button>
+                      </>
+                    )}
 
                     <button
                       type="button"
+                      disabled={!hasAnyReuseCategory}
                       onClick={handleExecuteReuse}
                       style={{
                         padding: "8px 16px",
                         borderRadius: 6,
                         border: "none",
-                        background: "linear-gradient(135deg, #3B4197 0%, #2563eb 100%)",
+                        background: hasAnyReuseCategory ? "linear-gradient(135deg, #3B4197 0%, #2563eb 100%)" : "#94a3b8",
                         color: "#ffffff",
                         fontWeight: 700,
                         fontSize: 12,
-                        cursor: "pointer",
+                        cursor: hasAnyReuseCategory ? "pointer" : "not-allowed",
                       }}
                     >
                       Import Selected Data
                     </button>
                   </div>
                 </div>
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -5261,15 +8114,23 @@ export default function SchoolProfileSettings() {
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
                       <div style={{ background: "#ffffff", padding: "8px 10px", borderRadius: 6, border: "1px solid #e2e8f0", fontSize: 11.5 }}>
                         <strong style={{ color: "#1f2c6f", display: "block" }}>Sections & Themes</strong>
-                        <span style={{ color: "#64748b" }}>{activeStats.jhsSections + activeStats.shsSections} Sections + Naming Themes</span>
+                        <span style={{ color: "#64748b" }}>
+                          {(profile.offeredLevels !== "shs_only" ? activeStats.jhsSections : 0) +
+                            (profile.offeredLevels !== "jhs_only" ? activeStats.shsSections : 0)}{" "}
+                          Sections + Naming Themes
+                        </span>
                       </div>
                       <div style={{ background: "#ffffff", padding: "8px 10px", borderRadius: 6, border: "1px solid #e2e8f0", fontSize: 11.5 }}>
                         <strong style={{ color: "#1f2c6f", display: "block" }}>Faculty & Ancillaries</strong>
-                        <span style={{ color: "#64748b" }}>{activeStats.jhsFaculty + activeStats.shsFaculty} Profiles + Advisers</span>
+                        <span style={{ color: "#64748b" }}>
+                          {(profile.offeredLevels !== "shs_only" ? activeStats.jhsFaculty : 0) +
+                            (profile.offeredLevels !== "jhs_only" ? activeStats.shsFaculty : 0)}{" "}
+                          Profiles + Advisers
+                        </span>
                       </div>
                       <div style={{ background: "#ffffff", padding: "8px 10px", borderRadius: 6, border: "1px solid #e2e8f0", fontSize: 11.5 }}>
-                        <strong style={{ color: "#1f2c6f", display: "block" }}>Subjects & Timetables</strong>
-                        <span style={{ color: "#64748b" }}>Full Catalog + Master Scheds</span>
+                        <strong style={{ color: "#1f2c6f", display: "block" }}>Subjects & Logs</strong>
+                        <span style={{ color: "#64748b" }}>Catalog + Pinch-Hit Logs Archived</span>
                       </div>
                     </div>
                   </div>
@@ -5530,7 +8391,8 @@ export default function SchoolProfileSettings() {
           )}
 
         </div>
-      )}
+        );
+      })()}
 
 
 
@@ -5622,13 +8484,15 @@ function SubjectPlacementRulesManager({ activeLevel, activeSession, levelConfig,
       {};
     const startTimeStr = levelConfig?.schoolStartTime || "07:30";
     const endTimeStr = levelConfig?.schoolEndTime || "17:00";
-    const duration = Number(sessionConfig.duration) || 50;
+    const duration = clampPeriodDuration(sessionConfig.duration || 50);
     const breaks = sessionConfig.breaks || {};
     const manualCount = Number(sessionConfig.manualPeriodCount || levelConfig?.manualPeriodCount) || 8;
     const count = Math.max(1, Math.min(10, manualCount));
 
     const [startH, startM] = (startTimeStr || "07:30").split(":").map(Number);
-    let currentMins = (startH || 7) * 60 + (startM || 30);
+    const parsedStartH = Number.isFinite(startH) ? startH : 7;
+    const parsedStartM = Number.isFinite(startM) ? startM : 30;
+    let currentMins = parsedStartH * 60 + parsedStartM;
 
     const formatTime = (totalMins) => {
       let hrs = Math.floor(totalMins / 60) % 24;
@@ -5663,13 +8527,13 @@ function SubjectPlacementRulesManager({ activeLevel, activeSession, levelConfig,
       currentMins = pEnd;
 
       if (breaks.morning?.enabled && Number(breaks.morning.afterPeriod) === p) {
-        currentMins += Number(breaks.morning.duration) || 15;
+        currentMins += clampBreakDuration(breaks.morning.duration);
       }
       if (breaks.lunch?.enabled && Number(breaks.lunch.afterPeriod) === p) {
-        currentMins += Number(breaks.lunch.duration) || 45;
+        currentMins += clampBreakDuration(breaks.lunch.duration || 45);
       }
       if (breaks.afternoon?.enabled && Number(breaks.afternoon.afterPeriod) === p) {
-        currentMins += Number(breaks.afternoon.duration) || 15;
+        currentMins += clampBreakDuration(breaks.afternoon.duration);
       }
     }
 
@@ -5739,37 +8603,35 @@ function SubjectPlacementRulesManager({ activeLevel, activeSession, levelConfig,
         window.localStorage.setItem("turotugma_subjects", JSON.stringify(DEFAULT_MATATAG_SUBJECTS));
         parsed = DEFAULT_MATATAG_SUBJECTS;
       } else {
-        // Sync any existing subjects with Diadi NHS standard workloads (Core/Applied 4h/4x, STEM 3h/3x at 60m, HGP and ARAL 1h/1x at 60m)
+        // Only backfill missing/zero workload fields; preserve admin edits (e.g., 45m/50m or updated classesPerWeek)
         let needsSync = false;
         parsed = parsed.map((s) => {
           if (!s) return s;
           const code = String(s.subjectCode || "").trim().toUpperCase();
           const scope = String(s.programScope || "").toLowerCase();
+          const hasValidDaily = Number(s.dailyMinutes) > 0;
+          const hasValidClasses = Number(s.classesPerWeek) > 0;
+          const daily = hasValidDaily ? Number(s.dailyMinutes) : 60;
+          let fallbackClasses = 4;
+          if (code === "DEVREAD" || code === "HGP" || code === "ARAL" || s.subjectType === "Enrichment") {
+            fallbackClasses = 1;
+          } else if (code === "ELEMALG" || code === "ENVSCI" || code === "ICT-STEM" || (code === "ICT" && scope.includes("stem") && !scope.includes("spj"))) {
+            fallbackClasses = 3;
+          }
+          const classes = hasValidClasses ? Number(s.classesPerWeek) : fallbackClasses;
+          const computedHours = Math.round(((daily * classes) / 60) * 100) / 100;
+          const hasValidHours = Number(s.hoursPerWeek) > 0;
+          const targetWeeklyMinutes = Number(s.targetWeeklyMinutes) > 0 ? Number(s.targetWeeklyMinutes) : getSubjectTargetWeeklyMinutes(s);
 
-          if (code === "DEVREAD" && (Number(s.classesPerWeek) !== 1 || Number(s.dailyMinutes) !== 60 || Number(s.hoursPerWeek) !== 1)) {
+          if (!hasValidDaily || !hasValidClasses || !hasValidHours || !Number(s.targetWeeklyMinutes)) {
             needsSync = true;
-            return { ...s, dailyMinutes: 60, classesPerWeek: 1, hoursPerWeek: 1 };
-          }
-          const isStemEnhanced3 = code === "ELEMALG" || code === "ENVSCI";
-          if (isStemEnhanced3 && (Number(s.classesPerWeek) !== 3 || Number(s.dailyMinutes) !== 60 || Number(s.hoursPerWeek) !== 3)) {
-            needsSync = true;
-            return { ...s, dailyMinutes: 60, classesPerWeek: 3, hoursPerWeek: 3 };
-          }
-          if ((code === "HGP" || code === "ARAL") && (Number(s.classesPerWeek) !== 1 || Number(s.dailyMinutes) !== 60 || Number(s.hoursPerWeek) !== 1)) {
-            needsSync = true;
-            return { ...s, dailyMinutes: 60, classesPerWeek: 1, hoursPerWeek: 1 };
-          }
-          if (code === "ICT-STEM" || (code === "ICT" && scope.includes("stem") && !scope.includes("spj"))) {
-            if (Number(s.classesPerWeek) !== 3 || Number(s.dailyMinutes) !== 60 || Number(s.hoursPerWeek) !== 3) {
-              needsSync = true;
-              return { ...s, dailyMinutes: 60, classesPerWeek: 3, hoursPerWeek: 3 };
-            }
-          }
-          const isJhsCoreOrGeneral = String(s.schoolLevel || "").toLowerCase() === "jhs" &&
-            (s.subjectType === "Core" || code === "TLE" || code === "SPASPEC" || code === "ICT-SPJ" || (code === "ICT" && !scope.includes("stem")));
-          if (isJhsCoreOrGeneral && (Number(s.classesPerWeek) !== 4 || Number(s.dailyMinutes) !== 60 || Number(s.hoursPerWeek) !== 4)) {
-            needsSync = true;
-            return { ...s, dailyMinutes: 60, classesPerWeek: 4, hoursPerWeek: 4 };
+            return {
+              ...s,
+              dailyMinutes: daily,
+              classesPerWeek: classes,
+              hoursPerWeek: hasValidHours ? Number(s.hoursPerWeek) : computedHours,
+              targetWeeklyMinutes,
+            };
           }
           return s;
         });
@@ -7095,16 +9957,20 @@ function SubjectPlacementRulesManager({ activeLevel, activeSession, levelConfig,
   );
 }
 
-function BreakCard({ title, config, onChange, maxPeriods = 9 }) {
+function BreakCard({ title, config, onChange, maxPeriods = 9, disabledSlots = [] }) {
   const isEnabled = config?.enabled ?? true;
   const dur = config?.duration ?? 15;
+  const durNum = Number(dur);
+  const isDurInvalid = dur === "" || !Number.isFinite(durNum) || durNum < 5 || durNum > 90;
   const afterP = Math.min(maxPeriods, Math.max(1, config?.afterPeriod ?? 2));
+  const slotOptions = Array.from({ length: maxPeriods }, (_, idx) => idx + 1);
+  const disabledSet = new Set(disabledSlots);
 
   return (
-    <div style={{ border: "1px solid #e3e7ef", borderRadius: 10, padding: 12, background: "#ffffff" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+    <div style={{ border: "1px solid #e3e7ef", borderRadius: 10, padding: 12, background: isEnabled ? "#ffffff" : "#f8fafc" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: isEnabled ? 8 : 4 }}>
         <span style={{ fontSize: 13, fontWeight: 700, color: "#1f2c6f" }}>{title}</span>
-        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, cursor: "pointer" }}>
+        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600, color: "#334155", cursor: "pointer" }}>
           <input
             type="checkbox"
             checked={isEnabled}
@@ -7115,34 +9981,58 @@ function BreakCard({ title, config, onChange, maxPeriods = 9 }) {
       </div>
 
       {isEnabled ? (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 8 }}>
-          <Field label="Duration (mins)">
-            <input
-              type="number"
-              min={5}
-              max={90}
-              value={dur}
-              onChange={(e) => onChange({ ...config, duration: Number(e.target.value) })}
-              style={inputStyle()}
-            />
-          </Field>
+        <div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <Field label="Duration (mins)">
+              <input
+                type="number"
+                min={5}
+                max={90}
+                value={dur}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  onChange({ ...config, duration: raw === "" ? "" : Number(raw) });
+                }}
+                onBlur={(e) => {
+                  const clamped = clampBreakDuration(e.target.value);
+                  if (Number(e.target.value) !== clamped) {
+                    onChange({ ...config, duration: clamped });
+                  }
+                }}
+                style={{
+                  ...inputStyle(),
+                  border: isDurInvalid ? "1.5px solid #dc2626" : inputStyle().border,
+                  background: isDurInvalid ? "#fef2f2" : "#ffffff",
+                }}
+              />
+            </Field>
 
-          <Field label={`After Period (1 to ${maxPeriods})`}>
-            <input
-              type="number"
-              min={1}
-              max={maxPeriods}
-              value={afterP}
-              onChange={(e) => {
-                const val = Math.min(maxPeriods, Math.max(1, Number(e.target.value) || 1));
-                onChange({ ...config, afterPeriod: val });
-              }}
-              style={inputStyle()}
-            />
-          </Field>
+            <Field label="Placement">
+              <select
+                value={afterP}
+                onChange={(e) => {
+                  const val = Math.min(maxPeriods, Math.max(1, Number(e.target.value) || 1));
+                  onChange({ ...config, afterPeriod: val });
+                }}
+                style={inputStyle()}
+              >
+                {slotOptions.map((slot) => (
+                  <option key={slot} value={slot} disabled={disabledSet.has(slot) && slot !== afterP}>
+                    After {getOrdinalPeriodLabel(slot)}
+                    {disabledSet.has(slot) && slot !== afterP ? " (Out of order)" : ""}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          {isDurInvalid && (
+            <div style={{ marginTop: 4, fontSize: 10.5, fontWeight: 700, color: "#dc2626" }}>
+              Break duration must be between 5 and 90 minutes.
+            </div>
+          )}
         </div>
       ) : (
-        <p style={{ margin: 0, color: "#8a96b6", fontSize: 12 }}>Break disabled.</p>
+        <p style={{ margin: 0, color: "#8a96b6", fontSize: 12 }}>Break disabled for this session.</p>
       )}
     </div>
   );
@@ -7258,13 +10148,13 @@ function dayPillStyle(isActiveSession, isOtherSession) {
 
   if (isOtherSession) {
     return {
-      border: "1.5px solid #93c5fd",
-      background: "#dbeafe",
-      color: "#1e40af",
+      border: "1.5px solid #0891b2",
+      background: "#ecfeff",
+      color: "#0e7490",
       borderRadius: 999,
       padding: "6px 18px",
       fontSize: 13,
-      fontWeight: 600,
+      fontWeight: 700,
       cursor: "pointer",
       transition: "all 0.15s ease",
     };
@@ -7435,7 +10325,7 @@ function getInitialProfile() {
     if (!yearCheck.valid) {
       try {
         window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(repaired));
-      } catch (e) {}
+      } catch (e) { }
     }
     return repaired;
   } catch {
@@ -7580,12 +10470,12 @@ function calculatePeriodRecommendation({
 
   const totalSchoolMins = endMins > startMins ? endMins - startMins : 0;
   let totalBreakMins = 0;
-  if (breaksConfig?.morning?.enabled) totalBreakMins += Number(breaksConfig.morning.duration || 0);
-  if (breaksConfig?.lunch?.enabled) totalBreakMins += Number(breaksConfig.lunch.duration || 0);
-  if (breaksConfig?.afternoon?.enabled) totalBreakMins += Number(breaksConfig.afternoon.duration || 0);
+  if (breaksConfig?.morning?.enabled) totalBreakMins += clampBreakDuration(breaksConfig.morning.duration);
+  if (breaksConfig?.lunch?.enabled) totalBreakMins += clampBreakDuration(breaksConfig.lunch.duration);
+  if (breaksConfig?.afternoon?.enabled) totalBreakMins += clampBreakDuration(breaksConfig.afternoon.duration);
 
   const netTeachingMins = Math.max(0, totalSchoolMins - totalBreakMins);
-  const dur = Number(duration) || 50;
+  const dur = clampPeriodDuration(duration || 50);
   const timeCapacity = dur > 0 ? Math.floor(netTeachingMins / dur) : 8;
 
   // The recommended periods is based on curriculum demand (capped at 10)
@@ -7611,10 +10501,11 @@ function BellTimelineVisualizer({
   onBreakMove,
   onApplyPreset,
   onSyncOperatingHours,
+  onAdjustStartTime,
 }) {
   const sessionConfig = levelConfig?.sessions?.[activeSession] || {};
   const startTimeStr = levelConfig?.schoolStartTime || "07:30";
-  const duration = Number(sessionConfig.duration) || 60;
+  const duration = clampPeriodDuration(sessionConfig.duration);
   const periodCount = Math.max(1, Math.min(10, Number(sessionConfig.manualPeriodCount || levelConfig?.manualPeriodCount) || 8));
   const breaks = sessionConfig.breaks || {};
   const constraints = levelConfig?.constraints || {};
@@ -7623,7 +10514,9 @@ function BellTimelineVisualizer({
   const [hoveredPeriodNum, setHoveredPeriodNum] = useState(null);
 
   const [startH, startM] = (startTimeStr || "07:30").split(":").map(Number);
-  let currentMins = (startH || 7) * 60 + (startM || 30);
+  const parsedStartH = Number.isFinite(startH) ? startH : 7;
+  const parsedStartM = Number.isFinite(startM) ? startM : 30;
+  let currentMins = parsedStartH * 60 + parsedStartM;
   const dayStartMins = currentMins;
 
   const formatTime = (totalMins) => {
@@ -7646,8 +10539,8 @@ function BellTimelineVisualizer({
   const items = [];
   const activeBreaks = [
     { key: "morning", name: "Morning Recess", color: "#b45309", bg: "#fffbeb", border: "#f59e0b", ...(breaks.morning || {}) },
-    { key: "lunch", name: "Lunch Break", color: "#065f46", bg: "#ecfdf5", border: "#10b981", ...(breaks.lunch || {}) },
-    { key: "afternoon", name: "Afternoon Break", color: "#6b21a8", bg: "#faf5ff", border: "#a855f7", ...(breaks.afternoon || {}) },
+    { key: "lunch", name: "Lunch Break", color: "#b45309", bg: "#fffbeb", border: "#f59e0b", ...(breaks.lunch || {}) },
+    { key: "afternoon", name: "Afternoon Break", color: "#b45309", bg: "#fffbeb", border: "#f59e0b", ...(breaks.afternoon || {}) },
   ];
 
   const lunchAfterPeriod = breaks.lunch?.enabled ? Number(breaks.lunch.afterPeriod) : 4;
@@ -7670,7 +10563,7 @@ function BellTimelineVisualizer({
 
     activeBreaks.forEach((brk) => {
       if (brk.enabled && Number(brk.afterPeriod) === p) {
-        const brkDuration = Number(brk.duration) || 15;
+        const brkDuration = clampBreakDuration(brk.duration);
         const brkStart = currentMins;
         const brkEnd = currentMins + brkDuration;
         items.push({
@@ -7698,6 +10591,16 @@ function BellTimelineVisualizer({
   const totalBreakMins = totalScheduleMins - totalInstructionalMins;
   const efficiencyRatio = Math.round((totalInstructionalMins / totalScheduleMins) * 100);
 
+  const dayMap = levelConfig?.dayAssignments || {};
+  const regDaysCount = Object.values(dayMap).filter((v) => v === "regular").length;
+  const shortDaysCount = Object.values(dayMap).filter((v) => v === "shortened").length;
+  const regPeriodsCount = Number(levelConfig?.sessions?.regular?.manualPeriodCount || levelConfig?.manualPeriodCount) || 8;
+  const shortPeriodsCount = Number(levelConfig?.sessions?.shortened?.manualPeriodCount || levelConfig?.manualPeriodCount) || 6;
+  const regDurMins = clampPeriodDuration(levelConfig?.sessions?.regular?.duration);
+  const shortDurMins = clampPeriodDuration(levelConfig?.sessions?.shortened?.duration || 45);
+  const weeklyPeriodsTotal = regDaysCount * regPeriodsCount + shortDaysCount * shortPeriodsCount;
+  const weeklyContactHrs = Math.round(((regDaysCount * regPeriodsCount * regDurMins + shortDaysCount * shortPeriodsCount * shortDurMins) / 60) * 10) / 10;
+
   return (
     <div
       style={{
@@ -7709,7 +10612,7 @@ function BellTimelineVisualizer({
       }}
     >
       {/* Header: Interactive Period Timeline */}
-      <div style={{ marginBottom: 14, display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+      <div style={{ marginBottom: 10, display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <h4 style={{ margin: 0, color: "#1f2c6f", fontSize: 15, fontWeight: 800 }}>
             Interactive Period Schedule
@@ -7719,8 +10622,50 @@ function BellTimelineVisualizer({
           </span>
         </div>
         <span style={{ fontSize: 11.5, color: "#64748b" }}>
-          {startTimeStr} – {formatTime(dayEndMins)} • Drag or use arrows (▲/▼) to reposition breaks
+          {formatTime(dayStartMins)} – {formatTime(dayEndMins)} • Drag or use arrows (▲/▼) to reposition breaks
         </span>
+      </div>
+
+      {/* Weekly Capacity & Timeline Color Legend */}
+      <div
+        style={{
+          marginBottom: 12,
+          padding: "7px 12px",
+          background: "#f8fafc",
+          border: "1px solid #e2e8f0",
+          borderRadius: 8,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 8,
+          fontSize: 11,
+          color: "#475569",
+        }}
+      >
+        <div>
+          <strong style={{ color: "#1f2c6f" }}>Weekly Capacity:</strong>{" "}
+          {regDaysCount}d Regular ({regPeriodsCount}p × {regDurMins}m)
+          {shortDaysCount > 0 ? ` + ${shortDaysCount}d Shortened (${shortPeriodsCount}p × ${shortDurMins}m)` : ""}{" "}
+          ={" "}
+          <strong style={{ color: "#1e40af" }}>
+            {weeklyPeriodsTotal} periods/wk ({weeklyContactHrs} contact hrs)
+          </strong>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <span style={{ width: 9, height: 9, borderRadius: 3, background: "#eff6ff", border: "1px solid #60a5fa" }} />
+            AM Session
+          </span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <span style={{ width: 9, height: 9, borderRadius: 3, background: "#f0fdf4", border: "1px solid #4ade80" }} />
+            PM Session
+          </span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <span style={{ width: 9, height: 9, borderRadius: 3, background: "#fffbeb", border: "1px dashed #f59e0b" }} />
+            Breaks ({totalBreakMins}m)
+          </span>
+        </div>
       </div>
 
       {/* Overflow Alert if schedule exceeds Daily End Time */}
@@ -7736,24 +10681,44 @@ function BellTimelineVisualizer({
               <span style={{ fontSize: 11.5, color: "#9a3412" }}>
                 <strong>Schedule Overflow (+{clashMins} mins):</strong> Schedule finishes at <strong>{formatTime(dayEndMins)}</strong>, exceeding Daily End Time ({formatTime(configuredEndMins)}).
               </span>
-              {onSyncOperatingHours && (
-                <button
-                  type="button"
-                  onClick={() => onSyncOperatingHours(format24Time(dayEndMins))}
-                  style={{
-                    background: "#ea580c",
-                    color: "#ffffff",
-                    border: "none",
-                    borderRadius: 6,
-                    padding: "4px 10px",
-                    fontSize: 11,
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  Sync End Time to {formatTime(dayEndMins)}
-                </button>
-              )}
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                {onAdjustStartTime && dayStartMins > 450 && (
+                  <button
+                    type="button"
+                    onClick={() => onAdjustStartTime("07:30")}
+                    style={{
+                      background: "#ffffff",
+                      color: "#9a3412",
+                      border: "1px solid #fdba74",
+                      borderRadius: 6,
+                      padding: "4px 10px",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Start at 07:30 AM
+                  </button>
+                )}
+                {onSyncOperatingHours && (
+                  <button
+                    type="button"
+                    onClick={() => onSyncOperatingHours(format24Time(dayEndMins))}
+                    style={{
+                      background: "#ea580c",
+                      color: "#ffffff",
+                      border: "none",
+                      borderRadius: 6,
+                      padding: "4px 10px",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Sync End Time to {formatTime(dayEndMins)}
+                  </button>
+                )}
+              </div>
             </div>
           );
         }
@@ -7922,9 +10887,19 @@ function BellTimelineVisualizer({
             >
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <span>{item.label}</span>
+                {item.num === 1 && (
+                  <span style={{ fontSize: 9.5, fontWeight: 800, background: "#ffffff", color: "#2563eb", border: "1px solid #bfdbfe", padding: "1px 6px", borderRadius: 999 }}>
+                    AM Session
+                  </span>
+                )}
+                {item.num === lunchAfterPeriod + 1 && (
+                  <span style={{ fontSize: 9.5, fontWeight: 800, background: "#ffffff", color: "#15803d", border: "1px solid #bbf7d0", padding: "1px 6px", borderRadius: 999 }}>
+                    PM Session
+                  </span>
+                )}
                 {isFlagSlot ? (
                   <span style={{ fontSize: 10, fontWeight: 700, background: "#dbeafe", color: "#1e40af", padding: "2px 6px", borderRadius: 4 }}>
-                    Flag Ceremony Routine
+                    Mon Flag Ceremony / HGP Slot
                   </span>
                 ) : null}
               </div>

@@ -1,5 +1,54 @@
+import { isSubjectRequiredForSection } from "./components/SubjectDistributionChecklist";
+
+function getOfferedLevelsFromProfile() {
+  const profile = safeParseStorage("turotugma_school_profile", {});
+  return profile?.offeredLevels || "both";
+}
+
+function isScheduleLevelAllowed(scheduleType, offeredLevels = "both") {
+  if (!offeredLevels || offeredLevels === "both") return true;
+  const st = String(scheduleType || "").trim().toLowerCase();
+  const isShs = st.startsWith("shs");
+  if (offeredLevels === "jhs_only") return !isShs;
+  if (offeredLevels === "shs_only") return isShs;
+  return true;
+}
+
+function isTeacherActive(teacher) {
+  return Boolean(
+    teacher &&
+    teacher.active !== false &&
+    String(teacher.status || "").trim().toLowerCase() !== "inactive"
+  );
+}
+
+function isTeacherInOfferedLevels(teacher, offeredLevels = "both") {
+  if (!offeredLevels || offeredLevels === "both") return true;
+  const rawGrades = Array.isArray(teacher?.gradeLevelAssignments) ? teacher.gradeLevelAssignments : [];
+  const gradeNums = rawGrades.map(parseGradeLevelValue).filter((g) => g !== null);
+  if (gradeNums.length === 0) return true;
+  if (offeredLevels === "jhs_only") return gradeNums.some((g) => g >= 7 && g <= 10);
+  if (offeredLevels === "shs_only") return gradeNums.some((g) => g >= 11 && g <= 12);
+  return true;
+}
+
+function normalizeSubjectSchoolLevel(subject) {
+  const rawLvl = String(subject?.schoolLevel || "").trim().toLowerCase();
+  if (rawLvl === "shs") return "shs";
+  if (rawLvl === "jhs") return "jhs";
+  return Number(subject?.gradeLevel) >= 11 ? "shs" : "jhs";
+}
+
+function isSubjectInOfferedLevels(subject, offeredLevels = "both") {
+  if (!offeredLevels || offeredLevels === "both") return true;
+  const lvl = normalizeSubjectSchoolLevel(subject);
+  if (offeredLevels === "jhs_only") return lvl === "jhs";
+  if (offeredLevels === "shs_only") return lvl === "shs";
+  return true;
+}
+
 // --- BEGIN: Helper functions for consistent teacher load calculation ---
-function getActiveScheduleAssignments() {
+function getActiveScheduleAssignments(offeredLevels = "both") {
   if (typeof window === "undefined") {
     return [];
   }
@@ -9,7 +58,11 @@ function getActiveScheduleAssignments() {
   const processSchedule = (sched) => {
     if (!sched || !sched.assignments || typeof sched.assignments !== "object") return;
     Object.entries(sched.assignments).forEach(([cellKey, asgn]) => {
-      if (!asgn || !asgn.teacherId) return;
+      const hasTeachers =
+        Boolean(asgn?.teacherId) ||
+        (Array.isArray(asgn?.coTeacherIds) && asgn.coTeacherIds.some(Boolean)) ||
+        (Array.isArray(asgn?.breakoutAssignments) && asgn.breakoutAssignments.some((b) => b?.teacherId));
+      if (!asgn || !hasTeachers) return;
       const parts = String(cellKey || "").split("|");
       allAssignments.push({
         ...asgn,
@@ -32,6 +85,7 @@ function getActiveScheduleAssignments() {
         Object.entries(publishedMap).forEach(([key, sched]) => {
           if (!sched) return;
           const level = sched.scheduleType || key || "default";
+          if (!isScheduleLevelAllowed(level, offeredLevels)) return;
           const updated = new Date(sched.updatedAt || sched.publishedAt || 0).getTime();
           if (!latestByLevel[level] || updated > latestByLevel[level].updated) {
             latestByLevel[level] = { sched, updated };
@@ -53,6 +107,7 @@ function getActiveScheduleAssignments() {
           const sched = draftItem?.schedule || draftItem;
           if (!sched) return;
           const level = sched?.scheduleType || draftItem?.scheduleType || "default";
+          if (!isScheduleLevelAllowed(level, offeredLevels)) return;
           const updated = new Date(draftItem?.updatedAt || sched?.updatedAt || 0).getTime();
           if (!latestByLevel[level] || updated > latestByLevel[level].updated) {
             latestByLevel[level] = { sched, updated };
@@ -89,12 +144,12 @@ function getScheduleConfigPeriodMinutes() {
 // - "Underload": below optimal balanced load (< 20 hrs/wk for regular, < 16 hrs/wk for class adviser)
 // - "Balanced": optimal healthy teaching load (20 - 30 hrs/wk for regular, 16 - 25 hrs/wk for adviser)
 // - "Overload": exceeds statutory ceiling (> 30 hrs/wk for regular, > 25 hrs/wk for adviser)
-function calculateTeacherLoads(facultyList) {
+function calculateTeacherLoads(facultyList, offeredLevels = "both") {
   if (!Array.isArray(facultyList)) {
     return [];
   }
 
-  const assignments = getActiveScheduleAssignments();
+  const assignments = getActiveScheduleAssignments(offeredLevels);
   const periodMinutes = getScheduleConfigPeriodMinutes();
   const subjectsList = safeParseStorage("turotugma_subjects", []);
   const subjectsMap = new Map(
@@ -333,12 +388,15 @@ function safeParseStorage(key, fallback) {
   }
 }
 
-function getTotalSectionsFromSavedConfig(savedSections) {
+function getTotalSectionsFromSavedConfig(savedSections, offeredLevels = "both") {
   if (!savedSections || typeof savedSections !== "object") {
     return 0;
   }
 
-  const levelBlocks = [savedSections.jhs, savedSections.shs].filter(Boolean);
+  const levelBlocks = [
+    offeredLevels !== "shs_only" ? savedSections.jhs : null,
+    offeredLevels !== "jhs_only" ? savedSections.shs : null,
+  ].filter(Boolean);
 
   return levelBlocks.reduce((total, levelConfig) => {
     if (!levelConfig || typeof levelConfig !== "object") {
@@ -355,7 +413,7 @@ function getTotalSectionsFromSavedConfig(savedSections) {
   }, 0);
 }
 
-function getSectionGradeBreakdown(savedSections) {
+function getSectionGradeBreakdown(savedSections, offeredLevels = "both") {
   const grades = [7, 8, 9, 10, 11, 12];
   const breakdown = grades.reduce((accumulator, grade) => {
     accumulator[`g${grade}`] = 0;
@@ -363,7 +421,7 @@ function getSectionGradeBreakdown(savedSections) {
   }, {});
 
   if (!savedSections || typeof savedSections !== "object") {
-    return { ...breakdown, total: 0 };
+    return { ...breakdown, jhsTotal: 0, shsTotal: 0, total: 0 };
   }
 
   const countForGrade = (level, grade) => {
@@ -373,11 +431,17 @@ function getSectionGradeBreakdown(savedSections) {
 
   grades.forEach((grade) => {
     const level = grade <= 10 ? "jhs" : "shs";
+    if ((level === "jhs" && offeredLevels === "shs_only") || (level === "shs" && offeredLevels === "jhs_only")) {
+      breakdown[`g${grade}`] = 0;
+      return;
+    }
     breakdown[`g${grade}`] = countForGrade(level, grade);
   });
 
-  const total = grades.reduce((sum, grade) => sum + breakdown[`g${grade}`], 0);
-  return { ...breakdown, total };
+  const jhsTotal = [7, 8, 9, 10].reduce((sum, grade) => sum + breakdown[`g${grade}`], 0);
+  const shsTotal = [11, 12].reduce((sum, grade) => sum + breakdown[`g${grade}`], 0);
+  const total = jhsTotal + shsTotal;
+  return { ...breakdown, jhsTotal, shsTotal, total };
 }
 
 function parseGradeLevelValue(value) {
@@ -415,9 +479,9 @@ function getTeacherAssignmentBreakdown(teachers, debugLabel = '') {
   return counts;
 }
 
-function getEmploymentStatusBreakdown(teachers) {
+function getEmploymentStatusBreakdown(teachers, offeredLevels = "both") {
   const MINUTES_PER_PERIOD = 60;
-  const teacherLoads = calculateTeacherLoads(teachers);
+  const teacherLoads = calculateTeacherLoads(teachers, offeredLevels);
   const result = {
     regular: { count: 0, totalPeriods: 0, overload: 0, balanced: 0, underload: 0, unassigned: 0 },
     probationary: { count: 0, totalPeriods: 0, overload: 0, balanced: 0, underload: 0, unassigned: 0 },
@@ -454,20 +518,22 @@ function getEmploymentStatusBreakdown(teachers) {
   return result;
 }
 
-function getDepartmentWorkloadBreakdown(teachers) {
+function getDepartmentWorkloadBreakdown(teachers, offeredLevels = "both") {
   const MINUTES_PER_PERIOD = 60;
-  const teacherLoads = calculateTeacherLoads(teachers);
+  const teacherLoads = calculateTeacherLoads(teachers, offeredLevels);
 
   const DEPT_BUCKETS = [
-    { key: "math", label: "Mathematics", match: (s) => s.includes("math") || s.includes("algebra") || s.includes("calculus") || s.includes("stat") },
-    { key: "science", label: "Science & STEM", match: (s) => s.includes("sci") || s.includes("bio") || s.includes("chem") || s.includes("phys") || s.includes("stem") },
-    { key: "english", label: "English & SPJ", match: (s) => s.includes("eng") || s.includes("journal") || s.includes("spj") || s.includes("read") || s.includes("lit") || s.includes("comm") },
-    { key: "filipino", label: "Filipino", match: (s) => s.includes("fil") || s.includes("komunikasyon") },
-    { key: "mapeh", label: "MAPEH & SPA", match: (s) => s.includes("mapeh") || s.includes("music") || s.includes("art") || s.includes("dance") || s.includes("pe") || s.includes("spa") || s.includes("health") },
-    { key: "tle_ict", label: "TLE & ICT", match: (s) => s.includes("tle") || s.includes("ict") || s.includes("tech") || s.includes("tvl") || s.includes("livelihood") || s.includes("abm") || s.includes("entrep") || s.includes("agri") || s.includes("home ec") },
-    { key: "ap", label: "Araling Panlipunan", match: (s) => s.includes("araling") || /\bap\b/.test(s) || s.includes("social") || s.includes("hist") || s.includes("ucsp") },
-    { key: "esp", label: "Values Ed (EsP)", match: (s) => s.includes("values") || s.includes("esp") || s.includes("gmrc") || s.includes("hgp") || s.includes("perdev") || s.includes("guidance") },
+    { key: "math", label: "Mathematics", match: (s) => /\b(math|mathematics|algebra|calculus|stat|statistics|geometry|elemalg|genmath|statprob|precalc|bascalc)\b/.test(s) },
+    { key: "science", label: "Science & STEM", match: (s) => /\b(sci|science|biology|bio|chemistry|chem|physics|phys|stem|envsci|biotech|research|earth|earthsci|physci)\b/.test(s) },
+    { key: "english", label: "English & SPJ", match: (s) => /\b(eng|english|journalism|spj|reading|devread|literature|lit21|oralcom|eapp|crewrite)\b/.test(s) },
+    { key: "filipino", label: "Filipino", match: (s) => /\b(fil|filipino|komunikasyon|panitikan|kompan)\b/.test(s) },
+    { key: "mapeh", label: "MAPEH & SPA", match: (s) => /\b(mapeh|music|arts?|visual arts|media arts|dance|p\.?e\.?|physical education|peh\d*|spa|spaspec|health)\b/.test(s) },
+    { key: "tle_ict", label: "TLE & ICT", match: (s) => /\b(tle|ict|tvl|livelihood|abm|fabm\d*|entrep|entrepreneurship|agri|agriculture|home ec|home economics|css\d*|emptech|techpro|industrial)\b/.test(s) },
+    { key: "ap", label: "Araling Panlipunan", match: (s) => /\b(araling|araling panlipunan|ap|social studies|history|kasaysayan|ucsp|ppg|politics|economics|ekonomiks)\b/.test(s) },
+    { key: "esp", label: "Values Ed (EsP)", match: (s) => /\b(values|values education|esp|edukasyon sa pagpapakatao|pagpapakatao|gmrc|hgp|homeroom|perdev|personal development|guidance|ve)\b/.test(s) },
   ];
+  const DEPT_MATCH_PRIORITY = ["esp", "math", "science", "english", "filipino", "mapeh", "tle_ict", "ap"];
+  const bucketByKey = Object.fromEntries(DEPT_BUCKETS.map((b) => [b.key, b]));
 
   const buckets = {};
   DEPT_BUCKETS.forEach((b) => {
@@ -493,11 +559,17 @@ function getDepartmentWorkloadBreakdown(teachers) {
     unassigned: 0,
   };
 
+  const findDeptKey = (text) => {
+    if (!text) return null;
+    return DEPT_MATCH_PRIORITY.find((k) => bucketByKey[k]?.match(text)) || null;
+  };
+
   teacherLoads.forEach((teacher) => {
-    const rawDept = [
-      teacher.department,
-      teacher.major,
-      teacher.specialization,
+    const primaryDeptText = [teacher.department, teacher.major, teacher.specialization]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    const secondaryDeptText = [
       ...(Array.isArray(teacher.subjects) ? teacher.subjects : []),
       ...(Array.isArray(teacher.subjectExpertise) ? teacher.subjectExpertise : []),
     ]
@@ -505,8 +577,7 @@ function getDepartmentWorkloadBreakdown(teachers) {
       .join(" ")
       .toLowerCase();
 
-    const matchedBucket = DEPT_BUCKETS.find((b) => b.match(rawDept));
-    const targetKey = matchedBucket ? matchedBucket.key : "general";
+    const targetKey = findDeptKey(primaryDeptText) || findDeptKey(secondaryDeptText) || "general";
     const entry = buckets[targetKey];
 
     const periods = Math.round((teacher.assignedLoadMinutes || 0) / MINUTES_PER_PERIOD);
@@ -578,107 +649,107 @@ function getSubjectBreakdown(subjectsList) {
 }
 
 export function getSystemSnapshot() {
-  // Load all data
+  // Load all data scoped by School Profile offeredLevels ("both" | "jhs_only" | "shs_only")
+  const offeredLevels = getOfferedLevelsFromProfile();
   const faculty = safeParseStorage(FACULTY_STORAGE_KEY, []);
   const subjects = safeParseStorage(SUBJECTS_STORAGE_KEY, []);
   const sections = safeParseStorage(SECTIONS_STORAGE_KEY, null);
   const drafts = safeParseStorage("turotugma_schedule_drafts", []);
   const published = safeParseStorage("turotugma_published_schedules", {});
 
-  // Find the most recently updated schedule (published or draft)
-  let latestSchedule = null;
-  let latestConfig = null;
-  let latestUpdated = 0;
-
-  // Check published schedules
-  Object.values(published).forEach((sched) => {
-    if (sched && sched.updatedAt && new Date(sched.updatedAt).getTime() > latestUpdated) {
-      latestSchedule = sched;
-      latestConfig = sched.config;
-      latestUpdated = new Date(sched.updatedAt).getTime();
-    }
-  });
-  // Check drafts
+  const latestByLevel = {};
+  if (published && typeof published === "object") {
+    Object.entries(published).forEach(([key, sched]) => {
+      if (!sched) return;
+      const lvl = sched.scheduleType || key || "default";
+      if (!isScheduleLevelAllowed(lvl, offeredLevels)) return;
+      const t = new Date(sched.updatedAt || sched.publishedAt || 0).getTime() || 0;
+      if (!latestByLevel[lvl] || t > latestByLevel[lvl].updated) {
+        latestByLevel[lvl] = { sched, updated: t };
+      }
+    });
+  }
   if (Array.isArray(drafts)) {
     drafts.forEach((draft) => {
-      if (draft && draft.updatedAt && new Date(draft.updatedAt).getTime() > latestUpdated) {
-        latestSchedule = draft.schedule || draft;
-        latestConfig = draft.config;
-        latestUpdated = new Date(draft.updatedAt).getTime();
+      const sched = draft?.schedule || draft;
+      if (!sched) return;
+      const lvl = sched.scheduleType || draft?.scheduleType || "default";
+      if (!isScheduleLevelAllowed(lvl, offeredLevels)) return;
+      const t = new Date(draft?.updatedAt || sched?.updatedAt || 0).getTime() || 0;
+      if (!latestByLevel[lvl] || t > latestByLevel[lvl].updated) {
+        latestByLevel[lvl] = { sched, updated: t };
       }
     });
   }
 
-  let facultyList = Array.isArray(faculty) ? faculty : [];
-  let subjectsList = Array.isArray(subjects) ? subjects : [];
-  let activeTeachers = facultyList.filter((teacher) => teacher?.active !== false);
-  let sectionGradeBreakdown = getSectionGradeBreakdown(sections);
-  let subjectBreakdown = getSubjectBreakdown(subjectsList);
-  // Total Sections is always based on created sections in storage
-  let totalSections = getTotalSectionsFromSavedConfig(sections);
-  let totalSubjects = subjectsList.length;
-  let jhsSubjects = subjectsList.filter((subject) => subject?.schoolLevel === "jhs").length;
-  let shsSubjects = subjectsList.filter((subject) => subject?.schoolLevel === "shs").length;
-  // Always compute both breakdowns
-  let profiledAssignmentBreakdown = getTeacherAssignmentBreakdown(facultyList, 'FULL LIST');
-  let assignmentBreakdown = profiledAssignmentBreakdown;
+  const facultyList = Array.isArray(faculty) ? faculty : [];
+  const allActiveFaculty = facultyList.filter(
+    (teacher) => isTeacherActive(teacher) && isTeacherInOfferedLevels(teacher, offeredLevels)
+  );
+  const rawSubjectsList = Array.isArray(subjects) ? subjects : [];
+  const subjectsList = rawSubjectsList.filter((s) => isSubjectInOfferedLevels(s, offeredLevels));
 
-  let allActiveFaculty = facultyList.filter((teacher) => teacher?.active !== false);
-  let assignedTeachers = allActiveFaculty;
+  const sectionGradeBreakdown = getSectionGradeBreakdown(sections, offeredLevels);
+  const subjectBreakdown = getSubjectBreakdown(subjectsList);
+  const totalSections = getTotalSectionsFromSavedConfig(sections, offeredLevels);
+  const totalSubjects = subjectsList.length;
+  const jhsSubjects = subjectsList.filter((subject) => normalizeSubjectSchoolLevel(subject) === "jhs").length;
+  const shsSubjects = subjectsList.filter((subject) => normalizeSubjectSchoolLevel(subject) === "shs").length;
 
-  // --- Use the same load calculation as FacultyManagement.js for dashboard chart ---
-  let loadDistribution = { unassigned: 0, underload: 0, balanced: 0, overload: 0 };
-  const teacherLoads = calculateTeacherLoads(allActiveFaculty);
+  const profiledAssignmentBreakdown = getTeacherAssignmentBreakdown(allActiveFaculty, "ACTIVE LEVEL LIST");
+
+  // --- Use the same load calculation as FacultyManagement.js so Assigned + Unassigned === allActiveFaculty.length ---
+  const loadDistribution = { unassigned: 0, underload: 0, balanced: 0, overload: 0 };
+  const teacherLoads = calculateTeacherLoads(allActiveFaculty, offeredLevels);
+  const assignedTeachers = [];
   teacherLoads.forEach((teacher) => {
     const status = teacher.assignedLoadStatus || "Unassigned";
     if (status === "Unassigned") {
       loadDistribution.unassigned += 1;
-    } else if (status === "Underload") {
-      loadDistribution.underload += 1;
-    } else if (status === "Balanced") {
-      loadDistribution.balanced += 1;
-    } else if (status === "Overload") {
-      loadDistribution.overload += 1;
+    } else {
+      assignedTeachers.push(teacher);
+      if (status === "Underload") {
+        loadDistribution.underload += 1;
+      } else if (status === "Balanced") {
+        loadDistribution.balanced += 1;
+      } else if (status === "Overload") {
+        loadDistribution.overload += 1;
+      }
     }
   });
-  if (latestSchedule) {
-    if (latestSchedule.assignments && typeof latestSchedule.assignments === "object") {
-      const teacherIds = new Set();
-      Object.values(latestSchedule.assignments).forEach((a) => {
-        if (!a) return;
-        if (a.teacherId) teacherIds.add(a.teacherId);
-        if (Array.isArray(a.coTeacherIds)) a.coTeacherIds.forEach((id) => id && teacherIds.add(id));
-        if (Array.isArray(a.breakoutAssignments)) a.breakoutAssignments.forEach((b) => b?.teacherId && teacherIds.add(b.teacherId));
-      });
-      assignedTeachers = allActiveFaculty.filter((t) => teacherIds.has(t.id));
-      assignmentBreakdown = getTeacherAssignmentBreakdown(assignedTeachers, 'ACTIVE ONLY');
-    }
-  }
+  const assignmentBreakdown = getTeacherAssignmentBreakdown(assignedTeachers, "ASSIGNED ONLY");
+
+  const unresolvedConflicts = Object.values(latestByLevel).reduce(
+    (sum, entry) => sum + (Array.isArray(entry?.sched?.conflicts) ? entry.sched.conflicts.length : 0),
+    0
+  );
 
   // Always pass allActiveFaculty so Unassigned teachers are accurately counted in breakdowns
-  let employmentStatusBreakdown = getEmploymentStatusBreakdown(allActiveFaculty);
-  let departmentBreakdown = getDepartmentWorkloadBreakdown(allActiveFaculty);
+  const employmentStatusBreakdown = getEmploymentStatusBreakdown(allActiveFaculty, offeredLevels);
+  const departmentBreakdown = getDepartmentWorkloadBreakdown(allActiveFaculty, offeredLevels);
 
   return {
-    // Always show total profiled/created values, not filtered by schedule
-    profiledTeachers: facultyList.length,
-    profiledSections: getTotalSectionsFromSavedConfig(sections),
-    profiledSubjects: subjectsList.length,
+    offeredLevels,
+    profiledTeachers: allActiveFaculty.length,
+    totalRawTeachers: facultyList.length,
+    inactiveTeachersCount: Math.max(0, facultyList.filter((t) => !isTeacherActive(t)).length),
+    profiledSections: totalSections,
+    profiledSubjects: totalSubjects,
     activeTeachers: allActiveFaculty.length,
     assignedTeachersCount: assignedTeachers.length,
-    totalTeachers: facultyList.length,
+    totalTeachers: allActiveFaculty.length,
     totalSections,
     sectionGradeBreakdown,
     totalSubjects,
     subjectBreakdown,
     jhsSubjects,
     shsSubjects,
-    unresolvedConflicts: loadDistribution.overload,
+    unresolvedConflicts,
     loadDistribution,
     employmentStatusBreakdown,
     departmentBreakdown,
-    assignmentBreakdown, // active (filtered) breakdown
-    profiledAssignmentBreakdown, // always full list breakdown
+    assignmentBreakdown,
+    profiledAssignmentBreakdown,
   };
 }
 
@@ -696,55 +767,132 @@ export function getDashboardAnalyticsPayload() {
     getMostRecentScheduleForLevel("shs-term1") ||
     getMostRecentScheduleForLevel("shs");
 
-  // Compute completion by grade/level accurately
-  const countValidByGrade = (sched, gradeNum) => {
-    if (!sched || !sched.assignments) return { valid: 0, total: 0 };
-    const secCount = snapshot.sectionGradeBreakdown?.[`g${gradeNum}`] || 0;
-    if (secCount === 0) return { valid: 0, total: 0 };
+  // Compute real completion percentage by grade and level against required weekly curriculum periods
+  const rawSavedSections = safeParseStorage(SECTIONS_STORAGE_KEY, null);
+  const rawSavedSubjects = safeParseStorage(SUBJECTS_STORAGE_KEY, []);
+  const normalizedCatalogSubjects = Array.isArray(rawSavedSubjects)
+    ? rawSavedSubjects.map((sub, idx) => ({
+        ...sub,
+        id: sub?.id || `${normalizeSubjectSchoolLevel(sub)}-${sub?.subjectCode || idx}`,
+        schoolLevel: normalizeSubjectSchoolLevel(sub),
+      }))
+    : [];
+
+  const getConfiguredSectionsForLevel = (lvl) => {
+    const grades = lvl === "jhs" ? [7, 8, 9, 10] : [11, 12];
+    return grades.flatMap((grade) => {
+      const entries = Array.isArray(rawSavedSections?.[lvl]?.[grade]?.sections)
+        ? rawSavedSections[lvl][grade].sections
+        : [];
+      return entries.map((sec, idx) => ({
+        id: `${lvl}-${grade}-${idx}`,
+        level: lvl,
+        grade,
+        name: sec?.name || `Grade ${grade} Section ${idx + 1}`,
+        classification: sec?.classification || "Regular",
+        track: sec?.track || "",
+        cluster: sec?.cluster || "",
+      }));
+    });
+  };
+
+  const countGradeCompletion = (sched, gradeNum, levelKey) => {
+    if (!sched || !sched.assignments) return { valid: 0, required: 0, pct: 0 };
+    const schedType = sched.scheduleType || levelKey;
+    const configuredForLevel = getConfiguredSectionsForLevel(levelKey);
+    const schedSecs = Array.isArray(sched.sections) && sched.sections.length > 0 ? sched.sections : configuredForLevel;
+    const gradeSecs = schedSecs.filter((s) => Number(s?.grade) === Number(gradeNum));
+    if (gradeSecs.length === 0) return { valid: 0, required: 0, pct: 0 };
+
+    const levelSubjects = (
+      Array.isArray(sched.subjects) && sched.subjects.length > 0
+        ? sched.subjects.map((sub, idx) => ({
+            ...sub,
+            id: sub?.id || `${normalizeSubjectSchoolLevel(sub)}-${sub?.subjectCode || idx}`,
+            schoolLevel: normalizeSubjectSchoolLevel(sub),
+          }))
+        : normalizedCatalogSubjects
+    ).filter((s) => normalizeSubjectSchoolLevel(s) === levelKey);
+
+    const hasHgpSub = levelSubjects.some(
+      (s) =>
+        String(s?.subjectCode || "").trim().toUpperCase() === "HGP" ||
+        String(s?.subjectName || "").trim().toLowerCase().includes("homeroom")
+    );
+
+    const required = gradeSecs.reduce((sum, sec) => {
+      const reqSubs = levelSubjects.filter((sub) =>
+        isSubjectRequiredForSection(sub, sec, schedType, sched.assignments || {})
+      );
+      let secPeriods = reqSubs.reduce((sSum, sub) => {
+        const code = String(sub?.subjectCode || "").trim().toUpperCase();
+        const rawC = Number(sub?.classesPerWeek);
+        const c = Number.isFinite(rawC) && rawC > 0 ? Math.max(1, Math.min(12, Math.round(rawC))) : code === "HGP" ? 1 : 4;
+        return sSum + c;
+      }, 0);
+      if (!hasHgpSub) secPeriods += 1;
+      return sum + secPeriods;
+    }, 0);
+
+    const gradeSecIdSet = new Set(gradeSecs.map((s) => String(s.id)));
     let valid = 0;
-    Object.entries(sched.assignments).forEach(([cellKey, a]) => {
-      if (!a || !a.subjectId || !a.teacherId) return;
+    Object.entries(sched.assignments || {}).forEach(([cellKey, a]) => {
+      if (!a || !a.subjectId) return;
+      const hasTeacher =
+        Boolean(a.teacherId) ||
+        (Array.isArray(a.coTeacherIds) && a.coTeacherIds.some(Boolean)) ||
+        (Array.isArray(a.breakoutAssignments) && a.breakoutAssignments.some((b) => b?.teacherId));
+      if (!hasTeacher) return;
       const [secId] = String(cellKey || "").split("|");
-      if (secId.includes(`-${gradeNum}-`) || secId.startsWith(`${gradeNum}-`)) {
+      if (gradeSecIdSet.has(secId) || secId.startsWith(`${levelKey}-${gradeNum}-`)) {
         valid += 1;
       }
     });
-    // Expected weekly periods per section (~35-38 for JHS, ~32-36 for SHS, or derived from total assigned in grade)
-    const expectedPerSec = gradeNum <= 10 ? 37 : 32;
-    const rawTotal = secCount * expectedPerSec;
-    const pct = valid > 0 ? Math.min(100, Math.round((valid / Math.max(valid, rawTotal)) * 100)) : 0;
-    return { valid, total: rawTotal, pct };
+
+    const pct =
+      required <= 0 ? (valid > 0 ? 100 : 0) : valid >= required ? 100 : Math.min(99, Math.round((valid / required) * 100));
+    return { valid, required, pct };
   };
 
-  const jhsValid = countValidAssignments(jhsSched);
-  const shsFirstValid = countValidAssignments(shsFirstSched);
+  const calcLevelCompletion = (sched, gradeNums, levelKey) => {
+    if (!sched) return 0;
+    let sumValid = 0;
+    let sumRequired = 0;
+    gradeNums.forEach((g) => {
+      const res = countGradeCompletion(sched, g, levelKey);
+      sumValid += res.valid;
+      sumRequired += res.required;
+    });
+    if (sumRequired <= 0) return sumValid > 0 ? 100 : 0;
+    if (sumValid >= sumRequired) return 100;
+    return Math.min(99, Math.round((sumValid / sumRequired) * 100));
+  };
 
-  const jhsCompletion = percent(jhsValid.valid, jhsValid.total);
-  const shsFirstCompletion = percent(shsFirstValid.valid, shsFirstValid.total);
+  const jhsCompletion = calcLevelCompletion(jhsSched, [7, 8, 9, 10], "jhs");
+  const shsFirstCompletion = calcLevelCompletion(shsFirstSched, [11, 12], "shs");
 
   let completionLabels = ["JHS", "SHS", "Overall"];
   let completionPercentages = [jhsCompletion, shsFirstCompletion, Math.round((jhsCompletion + shsFirstCompletion) / 2)];
 
   if (offeredLevels === "jhs_only") {
-    const g7 = jhsSched ? (countValidByGrade(jhsSched, 7).valid > 0 ? jhsCompletion : 0) : 0;
-    const g8 = jhsSched ? (countValidByGrade(jhsSched, 8).valid > 0 ? jhsCompletion : 0) : 0;
-    const g9 = jhsSched ? (countValidByGrade(jhsSched, 9).valid > 0 ? jhsCompletion : 0) : 0;
-    const g10 = jhsSched ? (countValidByGrade(jhsSched, 10).valid > 0 ? jhsCompletion : 0) : 0;
+    const g7 = jhsSched ? countGradeCompletion(jhsSched, 7, "jhs").pct : 0;
+    const g8 = jhsSched ? countGradeCompletion(jhsSched, 8, "jhs").pct : 0;
+    const g9 = jhsSched ? countGradeCompletion(jhsSched, 9, "jhs").pct : 0;
+    const g10 = jhsSched ? countGradeCompletion(jhsSched, 10, "jhs").pct : 0;
     completionLabels = ["Grade 7", "Grade 8", "Grade 9", "Grade 10", "Overall JHS"];
     completionPercentages = [g7, g8, g9, g10, jhsCompletion];
   } else if (offeredLevels === "shs_only") {
-    const g11 = shsFirstSched ? (countValidByGrade(shsFirstSched, 11).valid > 0 ? shsFirstCompletion : 0) : 0;
-    const g12 = shsFirstSched ? (countValidByGrade(shsFirstSched, 12).valid > 0 ? shsFirstCompletion : 0) : 0;
+    const g11 = shsFirstSched ? countGradeCompletion(shsFirstSched, 11, "shs").pct : 0;
+    const g12 = shsFirstSched ? countGradeCompletion(shsFirstSched, 12, "shs").pct : 0;
     completionLabels = ["Grade 11", "Grade 12", "Overall SHS"];
     completionPercentages = [g11, g12, shsFirstCompletion];
   } else {
-    // When "both", if only one level has a schedule generated so far, reflect active scheduled completion
     const activeOverall =
-      jhsValid.total > 0 && shsFirstValid.total > 0
+      jhsSched && shsFirstSched
         ? Math.round((jhsCompletion + shsFirstCompletion) / 2)
-        : jhsValid.total > 0
-          ? jhsCompletion
-          : shsFirstCompletion;
+        : jhsSched
+        ? jhsCompletion
+        : shsFirstCompletion;
     completionLabels = ["JHS (G7–10)", "SHS (G11–12)", "Active Overall"];
     completionPercentages = [jhsCompletion, shsFirstCompletion, activeOverall];
   }
@@ -792,9 +940,17 @@ export function getDashboardAnalyticsPayload() {
     } else if (latestScheduleType) {
       activeScheduleString = String(latestScheduleType).toUpperCase();
     }
-    const isPublished = latestSchedule.status === "published";
-    currentVersionString = isPublished ? "Official Published" : (draftCount > 0 ? `Draft v${draftCount}` : "Draft v1");
-    publishedString = isPublished ? "Yes" : "No";
+    const publishedMap = safeParseStorage("turotugma_published_schedules", {});
+    const hasAnyPublishedForOffered = Object.entries(publishedMap || {}).some(
+      ([k, item]) =>
+        item &&
+        isScheduleLevelAllowed(item.scheduleType || k, offeredLevels) &&
+        item.assignments &&
+        Object.keys(item.assignments).length > 0
+    );
+    const isLatestPublished = latestSchedule.status === "published";
+    currentVersionString = isLatestPublished ? "Official Published" : draftCount > 0 ? `Draft v${draftCount}` : "Draft v1";
+    publishedString = isLatestPublished || hasAnyPublishedForOffered ? "Yes" : "No";
     if (latestSchedule.updatedAt) {
       const date = new Date(latestSchedule.updatedAt);
       lastUpdatedString = date.toLocaleString(undefined, {
@@ -813,11 +969,13 @@ export function getDashboardAnalyticsPayload() {
     publishedString = "No";
   }
 
-  // Use actual conflicts from the most recent schedule
+  // Aggregate actual conflicts across all active offered-level schedules
   let actualConflicts = [];
-  if (latestSchedule && Array.isArray(latestSchedule.conflicts)) {
-    actualConflicts = latestSchedule.conflicts;
-  }
+  candidateScheds.filter(Boolean).forEach((sched) => {
+    if (Array.isArray(sched.conflicts) && sched.conflicts.length > 0) {
+      actualConflicts.push(...sched.conflicts);
+    }
+  });
   const unresolvedConflictsCount = actualConflicts.length;
 
   // Categorize conflicts for the Conflicts Detected KPI card
@@ -909,15 +1067,22 @@ export function toDashboardViewModel(payload) {
     },
     metrics: [
       {
-        label: "Profiled Teachers",
-        value: String(payload.summary.profiledTeachers),
+        label: "Active Teachers",
+        value: String(payload.summary.activeTeachers),
         subtitle: `${payload.summary.assignedTeachersCount || 0} Assigned • ${payload.teacherLoadDistribution?.raw?.unassigned || 0} Unassigned`,
         assignmentBreakdown: payload.summary.profiledAssignmentBreakdown,
       },
       {
         label: "Total Sections",
         value: String(payload.summary.totalSections),
-        subtitle: payload.offeredLevels === "jhs_only" ? "Grades 7 to 10 (JHS)" : payload.offeredLevels === "shs_only" ? "Grades 11 to 12 (SHS)" : "Grades 7 to 12 (JHS & SHS)",
+        subtitle:
+          payload.offeredLevels === "jhs_only"
+            ? "Grades 7 to 10 (JHS)"
+            : payload.offeredLevels === "shs_only"
+            ? "Grades 11 to 12 (SHS)"
+            : payload.summary.totalSectionGradeBreakdown?.jhsTotal > 0 && payload.summary.totalSectionGradeBreakdown?.shsTotal > 0
+            ? `${payload.summary.totalSectionGradeBreakdown.jhsTotal} JHS • ${payload.summary.totalSectionGradeBreakdown.shsTotal} SHS`
+            : "Grades 7 to 12 (JHS & SHS)",
         sectionBreakdown: payload.summary.totalSectionGradeBreakdown,
       },
       {

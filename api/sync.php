@@ -114,6 +114,21 @@ function getDatabaseConnection($host, $user, $pass, $dbName) {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         ");
 
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS `historical_archives` (
+                `year_id` VARCHAR(32) NOT NULL PRIMARY KEY,
+                `academic_year` VARCHAR(32) NOT NULL,
+                `label` VARCHAR(64) NOT NULL,
+                `status` VARCHAR(64) DEFAULT 'Archived',
+                `is_live_snapshot` TINYINT(1) DEFAULT 0,
+                `is_imported_backup` TINYINT(1) DEFAULT 0,
+                `is_seed_reference` TINYINT(1) DEFAULT 0,
+                `summary_json` MEDIUMTEXT NOT NULL,
+                `payload_json` LONGTEXT NOT NULL,
+                `updated_at` BIGINT NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ");
+
         return $pdo;
     } catch (Exception $e) {
         return null;
@@ -257,6 +272,44 @@ function writeFallbackStore($file, $store) {
     @file_put_contents($file, json_encode($store, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT), LOCK_EX);
 }
 
+function getArchiveFallbackDir() {
+    $dir = __DIR__ . "/archives_fallback";
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0775, true);
+    }
+    return $dir;
+}
+
+function sanitizeYearId($yearId) {
+    $clean = preg_replace("/[^A-Za-z0-9_-]/", "", (string)$yearId);
+    if (!$clean || strlen($clean) > 32) {
+        return "";
+    }
+    if (preg_match("/^[0-9]{4}-[0-9]{4}$/", $clean) || preg_match("/^[A-Za-z0-9_-]{4,32}$/", $clean)) {
+        return $clean;
+    }
+    return "";
+}
+
+function readFallbackArchiveEntries($dir) {
+    $entries = [];
+    if (!is_dir($dir)) return $entries;
+    $files = @glob($dir . "/*.json");
+    if (!is_array($files)) return $entries;
+    foreach ($files as $file) {
+        $raw = @file_get_contents($file);
+        if (!$raw) continue;
+        $decoded = json_decode($raw, true);
+        if (is_array($decoded) && !empty($decoded["yearId"])) {
+            $entries[] = $decoded;
+        }
+    }
+    usort($entries, function ($a, $b) {
+        return strcmp((string)($b["academicYear"] ?? $b["yearId"]), (string)($a["academicYear"] ?? $a["yearId"]));
+    });
+    return $entries;
+}
+
 $pdo = getDatabaseConnection($DB_HOST, $DB_USER, $DB_PASS, $DB_NAME);
 $storageEngine = $pdo ? "mysql" : "file_fallback";
 $nowMs = (int)round(microtime(true) * 1000);
@@ -266,6 +319,72 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
     $action = isset($_GET["action"]) ? $_GET["action"] : "all";
 
     if ($pdo) {
+        if ($action === "archives_list") {
+            $stmt = $pdo->query("SELECT `summary_json`, `updated_at` FROM `historical_archives` ORDER BY `academic_year` DESC, `updated_at` DESC");
+            $rows = $stmt->fetchAll();
+            $archives = [];
+            foreach ($rows as $r) {
+                $decoded = json_decode($r["summary_json"], true);
+                if (is_array($decoded)) {
+                    $archives[] = $decoded;
+                }
+            }
+            echo json_encode([
+                "ok" => true,
+                "engine" => "mysql",
+                "count" => count($archives),
+                "archives" => $archives,
+            ]);
+            exit;
+        }
+
+        if ($action === "archive_get") {
+            $yearId = sanitizeYearId(isset($_GET["yearId"]) ? $_GET["yearId"] : "");
+            if (!$yearId) {
+                echo json_encode(["ok" => false, "error" => "Invalid yearId"]);
+                exit;
+            }
+            $stmt = $pdo->prepare("SELECT `payload_json`, `updated_at` FROM `historical_archives` WHERE `year_id` = :y LIMIT 1");
+            $stmt->execute([":y" => $yearId]);
+            $row = $stmt->fetch();
+            if (!$row) {
+                echo json_encode(["ok" => false, "engine" => "mysql", "notFound" => true, "yearId" => $yearId]);
+                exit;
+            }
+            $decoded = json_decode($row["payload_json"], true);
+            if (!is_array($decoded)) {
+                echo json_encode(["ok" => false, "engine" => "mysql", "error" => "Corrupt archive JSON", "yearId" => $yearId]);
+                exit;
+            }
+            echo json_encode([
+                "ok" => true,
+                "engine" => "mysql",
+                "yearId" => $yearId,
+                "updatedAt" => (int)$row["updated_at"],
+                "archive" => $decoded,
+            ]);
+            exit;
+        }
+
+        if ($action === "archives_export_all") {
+            $stmt = $pdo->query("SELECT `payload_json`, `updated_at` FROM `historical_archives` ORDER BY `academic_year` DESC, `updated_at` DESC");
+            $rows = $stmt->fetchAll();
+            $archives = [];
+            foreach ($rows as $r) {
+                $decoded = json_decode($r["payload_json"], true);
+                if (is_array($decoded)) {
+                    $archives[] = $decoded;
+                }
+            }
+            echo json_encode([
+                "ok" => true,
+                "engine" => "mysql",
+                "count" => count($archives),
+                "archives" => $archives,
+            ]);
+            exit;
+        }
+
         if ($action === "meta") {
             $stmt = $pdo->query("SELECT MAX(`updated_at`) AS `latest_version`, COUNT(*) AS `key_count` FROM `system_state`");
             $row = $stmt->fetch();
@@ -305,6 +424,57 @@ if ($_SERVER["REQUEST_METHOD"] === "GET") {
         exit;
     } else {
         // Fallback file store if MySQL isn't started yet
+        if ($action === "archives_list") {
+            $entries = readFallbackArchiveEntries(getArchiveFallbackDir());
+            $archives = array_map(function ($e) {
+                return isset($e["summary"]) && is_array($e["summary"]) ? $e["summary"] : $e;
+            }, $entries);
+            echo json_encode([
+                "ok" => true,
+                "engine" => "file_fallback",
+                "count" => count($archives),
+                "archives" => $archives,
+            ]);
+            exit;
+        }
+
+        if ($action === "archive_get") {
+            $yearId = sanitizeYearId(isset($_GET["yearId"]) ? $_GET["yearId"] : "");
+            if (!$yearId) {
+                echo json_encode(["ok" => false, "error" => "Invalid yearId"]);
+                exit;
+            }
+            $file = getArchiveFallbackDir() . "/{$yearId}.json";
+            if (!file_exists($file)) {
+                echo json_encode(["ok" => false, "engine" => "file_fallback", "notFound" => true, "yearId" => $yearId]);
+                exit;
+            }
+            $decoded = json_decode(@file_get_contents($file), true);
+            $archiveObj = isset($decoded["payload"]) && is_array($decoded["payload"]) ? $decoded["payload"] : $decoded;
+            echo json_encode([
+                "ok" => true,
+                "engine" => "file_fallback",
+                "yearId" => $yearId,
+                "updatedAt" => isset($decoded["updatedAt"]) ? (int)$decoded["updatedAt"] : 0,
+                "archive" => $archiveObj,
+            ]);
+            exit;
+        }
+
+        if ($action === "archives_export_all") {
+            $entries = readFallbackArchiveEntries(getArchiveFallbackDir());
+            $archives = array_map(function ($e) {
+                return isset($e["payload"]) && is_array($e["payload"]) ? $e["payload"] : $e;
+            }, $entries);
+            echo json_encode([
+                "ok" => true,
+                "engine" => "file_fallback",
+                "count" => count($archives),
+                "archives" => $archives,
+            ]);
+            exit;
+        }
+
         $store = readFallbackStore($FALLBACK_FILE);
         $maxVersion = 0;
         foreach ($store as $entry) {
@@ -424,6 +594,78 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             ]);
             exit;
         }
+
+        if ($action === "archive_upsert" && !empty($payload["yearId"]) && isset($payload["payload"])) {
+            $yearId = sanitizeYearId($payload["yearId"]);
+            if (!$yearId) {
+                echo json_encode(["ok" => false, "error" => "Invalid yearId"]);
+                exit;
+            }
+            $archiveObj = is_array($payload["payload"]) ? $payload["payload"] : json_decode((string)$payload["payload"], true);
+            $summaryObj = isset($payload["summary"]) && is_array($payload["summary"]) ? $payload["summary"] : $archiveObj;
+            if (!is_array($archiveObj)) {
+                echo json_encode(["ok" => false, "error" => "Invalid archive payload"]);
+                exit;
+            }
+            $academicYear = isset($summaryObj["academicYear"]) ? (string)$summaryObj["academicYear"] : $yearId;
+            $label = isset($summaryObj["label"]) ? (string)$summaryObj["label"] : ("S.Y. " . str_replace("-", "–", $academicYear));
+            $status = isset($summaryObj["status"]) ? (string)$summaryObj["status"] : "Archived";
+            $isLive = !empty($summaryObj["isLiveSnapshot"]) ? 1 : 0;
+            $isImported = !empty($summaryObj["isImportedBackup"]) ? 1 : 0;
+            $isSeed = !empty($summaryObj["isSeedReference"]) ? 1 : 0;
+
+            $stmt = $pdo->prepare("
+                INSERT INTO `historical_archives`
+                (`year_id`, `academic_year`, `label`, `status`, `is_live_snapshot`, `is_imported_backup`, `is_seed_reference`, `summary_json`, `payload_json`, `updated_at`)
+                VALUES (:yid, :ay, :lbl, :st, :live, :imp, :seed, :sum, :pay, :u)
+                ON DUPLICATE KEY UPDATE
+                    `academic_year` = VALUES(`academic_year`),
+                    `label` = VALUES(`label`),
+                    `status` = VALUES(`status`),
+                    `is_live_snapshot` = VALUES(`is_live_snapshot`),
+                    `is_imported_backup` = VALUES(`is_imported_backup`),
+                    `is_seed_reference` = VALUES(`is_seed_reference`),
+                    `summary_json` = VALUES(`summary_json`),
+                    `payload_json` = VALUES(`payload_json`),
+                    `updated_at` = VALUES(`updated_at`)
+            ");
+            $stmt->execute([
+                ":yid" => $yearId,
+                ":ay" => $academicYear,
+                ":lbl" => $label,
+                ":st" => $status,
+                ":live" => $isLive,
+                ":imp" => $isImported,
+                ":seed" => $isSeed,
+                ":sum" => json_encode($summaryObj, JSON_UNESCAPED_UNICODE),
+                ":pay" => json_encode($archiveObj, JSON_UNESCAPED_UNICODE),
+                ":u" => $nowMs,
+            ]);
+            echo json_encode([
+                "ok" => true,
+                "engine" => "mysql",
+                "yearId" => $yearId,
+                "version" => $nowMs,
+            ]);
+            exit;
+        }
+
+        if ($action === "archive_delete" && !empty($payload["yearId"])) {
+            $yearId = sanitizeYearId($payload["yearId"]);
+            if (!$yearId) {
+                echo json_encode(["ok" => false, "error" => "Invalid yearId"]);
+                exit;
+            }
+            $stmt = $pdo->prepare("DELETE FROM `historical_archives` WHERE `year_id` = :yid");
+            $stmt->execute([":yid" => $yearId]);
+            echo json_encode([
+                "ok" => true,
+                "engine" => "mysql",
+                "removed" => $yearId,
+                "version" => $nowMs,
+            ]);
+            exit;
+        }
     } else {
         // Fallback file store
         $store = readFallbackStore($FALLBACK_FILE);
@@ -459,6 +701,48 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             unset($store[$k]);
             writeFallbackStore($FALLBACK_FILE, $store);
             echo json_encode(["ok" => true, "engine" => "file_fallback", "removed" => $k, "version" => $nowMs]);
+            exit;
+        }
+
+        if ($action === "archive_upsert" && !empty($payload["yearId"]) && isset($payload["payload"])) {
+            $yearId = sanitizeYearId($payload["yearId"]);
+            if (!$yearId) {
+                echo json_encode(["ok" => false, "error" => "Invalid yearId"]);
+                exit;
+            }
+            $archiveObj = is_array($payload["payload"]) ? $payload["payload"] : json_decode((string)$payload["payload"], true);
+            $summaryObj = isset($payload["summary"]) && is_array($payload["summary"]) ? $payload["summary"] : $archiveObj;
+            if (!is_array($archiveObj)) {
+                echo json_encode(["ok" => false, "error" => "Invalid archive payload"]);
+                exit;
+            }
+            $record = [
+                "yearId" => $yearId,
+                "academicYear" => isset($summaryObj["academicYear"]) ? (string)$summaryObj["academicYear"] : $yearId,
+                "updatedAt" => $nowMs,
+                "summary" => $summaryObj,
+                "payload" => $archiveObj,
+            ];
+            @file_put_contents(
+                getArchiveFallbackDir() . "/{$yearId}.json",
+                json_encode($record, JSON_UNESCAPED_UNICODE),
+                LOCK_EX
+            );
+            echo json_encode(["ok" => true, "engine" => "file_fallback", "yearId" => $yearId, "version" => $nowMs]);
+            exit;
+        }
+
+        if ($action === "archive_delete" && !empty($payload["yearId"])) {
+            $yearId = sanitizeYearId($payload["yearId"]);
+            if (!$yearId) {
+                echo json_encode(["ok" => false, "error" => "Invalid yearId"]);
+                exit;
+            }
+            $file = getArchiveFallbackDir() . "/{$yearId}.json";
+            if (file_exists($file)) {
+                @unlink($file);
+            }
+            echo json_encode(["ok" => true, "engine" => "file_fallback", "removed" => $yearId, "version" => $nowMs]);
             exit;
         }
     }
