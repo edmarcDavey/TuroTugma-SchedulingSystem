@@ -1,11 +1,20 @@
+/**
+ * @file index.js
+ * @module app/entrypoint
+ * @description Client-side path router, XAMPP LAN sync root wrapper, and React 18 bootstrap.
+ */
+
 import React, { useEffect, useState } from "react";
-import "./App.css";
+import "./styles/tokens.css";
+import "./styles/common.css";
+import "./styles/layout.css";
+import "./styles/App.css";
 import ReactDOM from "react-dom/client";
-import HomepagePage from "./app/homepage/page";
-import LoginPage from "./app/login/page";
-import DashboardPage from "./app/dashboard/page";
-import PublicDashboard from "./app/homepage/components/PublicDashboard";
-import { initXamppSync, subscribeXamppSyncStatus } from "./xamppSync";
+import HomepagePage from "./pages/HomePage";
+import LoginPage from "./pages/LoginPage";
+import DashboardPage from "./pages/DashboardPage";
+import PublicDashboard from "./pages/PublicDashboardPage";
+import { initXamppSync, subscribeXamppSyncStatus } from "./services/xamppSync";
 
 function XamppSyncRoot({ children, hideFloatingBadge = false }) {
   const [remoteRevision, setRemoteRevision] = useState(0);
@@ -37,7 +46,9 @@ function XamppSyncRoot({ children, hideFloatingBadge = false }) {
       {/* Subtle XAMPP Multi-Device Sync Indicator Pill (Hidden on Dashboard where docked in Sidebar, and during Print) */}
       {!hideFloatingBadge && (
         <div
-          className="no-print"
+          className={`no-print tt-sync-pill ${
+            isMysql ? "tt-sync-pill--mysql" : isApacheOnly ? "tt-sync-pill--apache" : "tt-sync-pill--offline"
+          }`}
           onClick={() => setMinimized((m) => !m)}
           title={
             isMysql
@@ -46,45 +57,13 @@ function XamppSyncRoot({ children, hideFloatingBadge = false }) {
                 ? "Connected to XAMPP Apache (File Sync). Start MySQL in XAMPP Control Panel for phpMyAdmin tables."
                 : "XAMPP Apache is offline. Open XAMPP Control Panel and start Apache & MySQL to sync across browsers and devices."
           }
-          style={{
-            position: "fixed",
-            bottom: 12,
-            right: 14,
-            zIndex: 99990,
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 7,
-            padding: minimized ? "6px 9px" : "6px 12px",
-            borderRadius: 999,
-            background: isMysql ? "#0f172a" : isApacheOnly ? "#1e3a8a" : "#334155",
-            color: "#ffffff",
-            border: isMysql
-              ? "1px solid rgba(34, 197, 94, 0.45)"
-              : isApacheOnly
-                ? "1px solid rgba(96, 165, 250, 0.45)"
-                : "1px solid rgba(255, 255, 255, 0.2)",
-            boxShadow: "0 4px 14px rgba(15, 23, 42, 0.22)",
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: "pointer",
-            userSelect: "none",
-            opacity: 0.92,
-            transition: "all 0.2s ease",
-          }}
+          style={{ padding: minimized ? "6px 9px" : "6px 12px" }}
         >
           <span
+            className="tt-sync-dot"
             style={{
-              width: 8,
-              height: 8,
-              borderRadius: "50%",
               background: isMysql ? "#22c55e" : isApacheOnly ? "#38bdf8" : "#f59e0b",
-              boxShadow: isMysql
-                ? "0 0 8px #22c55e"
-                : isApacheOnly
-                  ? "0 0 8px #38bdf8"
-                  : "none",
-              display: "inline-block",
-              flexShrink: 0,
+              boxShadow: isMysql ? "0 0 8px #22c55e" : isApacheOnly ? "0 0 8px #38bdf8" : "none",
             }}
           />
           {!minimized && (

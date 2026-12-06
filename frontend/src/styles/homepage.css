@@ -1,0 +1,249 @@
+/**
+ * @file homepage.css
+ * @description Public homepage sections (Hero marquee, Features, How It Works, Public Dashboard Preview).
+ */
+
+@keyframes turotugmaMarquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.tt-hp-section {
+  position: relative;
+  padding: 64px 0;
+}
+
+.tt-hp-section--white {
+  background: #ffffff;
+}
+
+.tt-hp-section--tint {
+  background: #f4f8fc;
+}
+
+.tt-hp-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.5);
+  z-index: 1;
+}
+
+.tt-hp-container {
+  position: relative;
+  z-index: 2;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.tt-hp-center-head {
+  text-align: center;
+  margin-bottom: 40px;
+}
+
+.tt-hp-eyebrow {
+  color: #1a3a8c;
+  font-weight: 700;
+  font-size: 13.5px;
+  margin-bottom: 12px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.tt-hp-h2 {
+  font-size: clamp(28px, 4vw, 38px);
+  font-weight: 800;
+  color: #1a2536;
+  margin-bottom: 8px;
+  line-height: 1.15;
+}
+
+.tt-hp-h2-serif {
+  font-family: Georgia, serif;
+  font-style: italic;
+  color: #1a2536;
+  font-weight: 500;
+}
+
+.tt-hp-lead {
+  max-width: 620px;
+  margin: 0 auto;
+  color: #3a3a3a;
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+.tt-hp-cards-flex {
+  position: relative;
+  display: flex;
+  gap: 28px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.tt-hp-feature-col {
+  flex: 1 1 340px;
+  border-radius: 20px;
+  border: 1px solid #e3e7ef;
+  padding: 28px;
+  max-width: 480px;
+}
+
+.tt-hp-feature-col--light {
+  background: #ffffff;
+  box-shadow: 0 4px 24px rgba(26, 37, 54, 0.07);
+}
+
+.tt-hp-feature-col--dark {
+  background: linear-gradient(135deg, #1a3a8c 60%, #2a4ca7 100%);
+  box-shadow: 0 4px 24px rgba(26, 58, 140, 0.12);
+  color: #ffffff;
+}
+
+.tt-hp-icon-pill {
+  background: #eaf0fa;
+  color: #1a3a8c;
+  font-weight: 700;
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 18px;
+}
+
+.tt-hp-feature-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
+.tt-hp-feature-item--light {
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(26, 37, 54, 0.06);
+  border: 1px solid #e3e7ef;
+}
+
+.tt-hp-feature-item--dark {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.tt-hp-step-card {
+  flex: 1 1 310px;
+  background: #ffffff;
+  border-radius: 20px;
+  box-shadow: 0 4px 24px rgba(26, 58, 140, 0.07);
+  border: 1px solid #e3e7ef;
+  padding: 28px;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  position: relative;
+  z-index: 1;
+}
+
+.tt-hp-step-num {
+  font-weight: 800;
+  font-size: 34px;
+  color: #1a2536;
+  font-family: Georgia, serif;
+  margin-left: auto;
+}
+
+.tt-hp-preview-grid {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 24px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 40px;
+  align-items: center;
+}
+
+.tt-hp-cta-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #1a3a8c;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 15.5px;
+  border: none;
+  border-radius: 10px;
+  padding: 14px 28px;
+  text-decoration: none;
+  box-shadow: 0 4px 14px rgba(26, 58, 140, 0.18);
+  cursor: pointer;
+}
+
+.tt-hp-preview-card {
+  background: #f8faff;
+  border-radius: 20px;
+  box-shadow: 0 4px 24px rgba(26, 37, 54, 0.1);
+  border: 1px solid #e3e7ef;
+  overflow: hidden;
+}
+
+.tt-hp-preview-card-head {
+  background: #1a2536;
+  padding: 18px 24px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tt-hp-preview-search-wrap {
+  padding: 12px 24px;
+  border-bottom: 1px solid #e3e7ef;
+  background: #ffffff;
+}
+
+.tt-hp-preview-search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #f1f5fd;
+  border-radius: 8px;
+  padding: 8px 14px;
+  border: 1px solid #dce5f7;
+}
+
+.tt-hp-preview-search-input {
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 12.5px;
+  color: #1a2536;
+  width: 100%;
+  font-weight: 500;
+}
+
+.tt-hp-preview-avatar {
+  background: #eaf0fa;
+  color: #1a3a8c;
+  border-radius: 50%;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.tt-hp-preview-section-pill {
+  font-size: 11px;
+  font-weight: 700;
+  color: #1a3a8c;
+  background: #eaf0fa;
+  padding: 3px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}

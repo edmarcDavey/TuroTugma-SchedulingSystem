@@ -1,0 +1,12 @@
+/**
+ * @file schedule-generator.css
+ * @description Grid cell hover states and schedule generator presentation rules.
+ */
+
+.sg-grid-cell {
+  transition: box-shadow 120ms ease;
+}
+
+.sg-grid-cell:hover {
+  box-shadow: inset 0 0 0 1.5px #6366f1;
+}

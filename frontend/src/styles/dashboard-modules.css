@@ -1,0 +1,72 @@
+/**
+ * @file dashboard-modules.css
+ * @description Shared layout classes for DashboardOverview, Sections, Subjects, and CurrentAssignmentView.
+ */
+
+.tt-dash-grid-kpi {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.tt-dash-grid-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.tt-dash-dept-grid {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.tt-dash-dept-card {
+  padding: 10px 12px;
+  background: #f8faff;
+  border: 1px solid #d8e2fc;
+  border-radius: 10px;
+}
+
+.tt-sec-grade-card {
+  border: 1px solid #e3e7ef;
+  border-radius: 12px;
+  padding: 14px;
+  background: #fbfcff;
+}
+
+.tt-sec-grade-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #edf2f7;
+}
+
+.tt-modal-blur-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.5);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 99999;
+}
+
+.tt-modal-blur-card {
+  background: #ffffff;
+  border-radius: 16px;
+  width: 760px;
+  max-width: 94%;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.25);
+  border: 1px solid #cbd5e1;
+}
