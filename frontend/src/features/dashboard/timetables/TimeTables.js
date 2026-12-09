@@ -449,14 +449,16 @@ export default function TimeTables({
         if (secObj.code) sectionAliases.add(secObj.code);
       }
 
-      const jhsMatch = String(secId).match(/jhs-(\d+)-(\d+)/i);
-      if (jhsMatch) {
-        const g = parseInt(jhsMatch[1], 10);
-        const idx = parseInt(jhsMatch[2], 10);
-        const gradeSecs = secList.filter((s) => Number(s.grade) === g);
-        if (gradeSecs[idx]) {
-          sectionAliases.add(gradeSecs[idx].id);
-          sectionAliases.add(gradeSecs[idx].name);
+      if (!secObj) {
+        const jhsMatch = String(secId).match(/jhs-(\d+)-(\d+)/i);
+        if (jhsMatch) {
+          const g = parseInt(jhsMatch[1], 10);
+          const idx = parseInt(jhsMatch[2], 10);
+          const gradeSecs = secList.filter((s) => Number(s.grade) === g);
+          if (gradeSecs[idx]) {
+            sectionAliases.add(gradeSecs[idx].id);
+            sectionAliases.add(gradeSecs[idx].name);
+          }
         }
       }
 

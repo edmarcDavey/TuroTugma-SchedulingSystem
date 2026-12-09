@@ -36,7 +36,7 @@
 |---|---|---|
 | **DepEd DO 012** *(MATATAG Time Allotments)* | Scheduling Configurations, Subjects Management, Bell Math Engine (`bellScheduleMath.js`) | Audits blended Regular + Shortened weekly minutes against `225m` (Core), `200m` (Option B), `135m` (SP-STEM electives), and `45m` (HGP/Enrichment) targets. |
 | **DepEd DO 017, s. 2026** *(Strengthened SHS)* | Sections, Subjects, Schedule Generator, Signatories | Supports 3-Term Trimester (`All 3 Terms`, `Term 1–3`) + Academic & TechPro Clusters (`160h`/`80h`/`320h`) and SDO-level ASDS/SDS signatory blocks. |
-| **DepEd DO 005, s. 2024 & RA 4670** *(Teacher Workload)* | Faculty Management, Ratio-Adaptive Solver, Dashboard Analytics, Pinch-Hit | Enforces `30.0 hrs/wk` Full-Time (`6.0 hrs/day`) and `20.0 hrs/wk` Part-Time statutory caps, `15.0 hrs/wk` Balanced floor (`10.0h` PT), **+5.0h Class Adviser credit** (absorbing 1 HGP slot), and **4-period Major Ancillary relief**. |
+| **DepEd DO 005, s. 2024 & RA 4670** *(Teacher Workload)* | Faculty Management, Unified Workload Engine (`teacherWorkloadEngine.js`), Ratio-Adaptive Solver, Dashboard Analytics, Pinch-Hit | Enforces `30.0 hrs/wk` Full-Time (`6.0 hrs/day`) and `20.0 hrs/wk` Part-Time statutory caps, `15.0 hrs/wk` Balanced floor (`10.0h` PT), **+5.0h Class Adviser credit** (absorbing 1 HGP slot), **+4.0h Major Ancillary relief**, custom relief credits (`ancillaryCreditHours`, up to `20h`), and soft fatigue guards (`≤ 3` straight periods excl. lunch / `≤ 5` per day / `≤ 3` preps). |
 | **DepEd DO 009, s. 2026** *(3-Term School Calendar)* | School Profile (`Academic Years`), Public Views | Displays Term 1–3 operational selector when SHS is enabled (`offeredLevels !== "jhs_only"`). |
 | **DepEd DO 001, s. 2024 & OP MC No. 24, s. 2023** | School Profile & Official Printouts | Embeds Circular DepEd Seal, DepEd Corporate Torch Wordmark, and **Bagong Pilipinas** insignia. |
 
@@ -298,13 +298,21 @@ Designed for **40+ school years**: full payloads save in MySQL (`historical_arch
 - **Unavailable Periods Sync:** `P1–P12` chips (populated dynamically from generated schedule period options) sync live with Schedule Generator → **Restrictions**.
 - **Export Roster (`22` Columns):** Exports filtered faculty to **`.xlsx`** or **`.csv`** via `/SchedulingSystem/api/export.php` (auto-falling back to browser Blob download if offline).
 
-### DepEd DO 005, s. 2024 & RA 4670 Workload Formulas
+### DepEd DO 005, s. 2024 & RA 4670 Workload Formulas (`teacherWorkloadEngine.js`)
 
-1. **Active Load Source:** Evaluates the latest schedule per level (`turotugma_published_schedules` vs. `turotugma_schedule_drafts`) using true day-aware minutes (`60m` Mon–Thu + `45m` Fri) across primary, co-teacher, and breakout assignments:
+All dashboards, faculty cards, solver caps, and conflict checks read from the single unified engine **`teacherWorkloadEngine.js`**:
+
+1. **Active Load Source:** Evaluates the latest schedule per level (`turotugma_published_schedules` vs. `turotugma_schedule_drafts`) using true day-aware minutes (`60m` Mon–Thu + `45m` Fri) across primary, co-teacher, and multi-teacher breakout assignments (including combined JHS + SHS totals when `offeredLevels === "both"`):
    $$\text{Classroom Contact Hours} = \text{round}\left(\frac{\text{Total Active Minutes}}{60} \times 10\right) / 10$$
-2. **Class Adviser HGP Absorption & Credit:** The teacher assigned to a section's **HGP / Homeroom** becomes its **Class Adviser**; their first HGP slot is absorbed (`0` duplicate contact minutes added) and **`+5.0 hrs/wk`** advisory credit is added once teaching at least one class/HGP:
-   $$\text{Total Credited Weekly Hours} = \text{Classroom Contact Hours} + (5.0 \text{ if Class Adviser})$$
-3. **Classification Bands:** Full-Time (`Unassigned = 0h`, `Underload < 15.0h`, `Balanced 15.0–30.0h`, `Overload > 30.0h`); Part-Time (`< 10.0h` Underload, `10.0–20.0h` Balanced, `> 20.0h` Overload).
+2. **Adviser, Major Ancillary & Custom Relief Credits:**
+   - **Class Adviser:** Assigned HGP/Homeroom adviser absorbs 1 weekly HGP slot (`0` duplicate contact minutes added) and earns **`+5.0 hrs/wk`** relief credit once teaching at least one class/HGP.
+   - **Major Ancillary Roles:** Coordinators/Heads (`DRRM`, `ICT`, `LIS/EBEIS`, `Grade Level Chair`, `Canteen`, `SBM`, `Guidance Coordinator`, `Property Custodian`, `Prefect of Discipline`, `Dept. Head`) earn **`+4.0 hrs/wk`** relief credit.
+   - **Custom Relief Credits:** Explicit `ancillaryCreditHours` uses `Math.max(explicitCredit, roleCredit)` (clamped up to `20.0h`). Unassigned teachers (`0` periods and no HGP) remain `0h Unassigned`.
+   $$\text{Total Credited Weekly Hours} = \text{Classroom Contact Hours} + \text{Role Relief Credit}$$
+3. **Bell-Scaled Weekly Caps & Classification Bands:**
+   - **Full-Time:** `Unassigned = 0h`, `Underload < 15.0h`, `Balanced 15.0–30.0h`, `Overload > 30.0h` (default `24` classroom periods on 60m bells, scaling upward automatically for 45m/50m bells and lowering by credit hours so classroom + relief never exceeds `30.0h`).
+   - **Part-Time:** `< 10.0h` Underload, `10.0–20.0h` Balanced, `> 20.0h` Overload.
+   - **Unavailable Slots:** Blocked/restricted slots subtract from a teacher's feasible weekly capacity before Pass 0 allocation.
 
 ---
 
@@ -324,13 +332,21 @@ Instead of making administrators guess a school-wide policy dropdown every semes
 | **2. Teacher Surplus** *(Many teachers, few classes)* | `avgHours < 15.0h` *(below DO 005 floor)* | **Floor-First Consolidation (`16.0h` floor):** Prioritizes Permanent & classroom faculty first up to the Balanced floor so staff don't all collapse into Underload, isolating true excess as Reserve (`0h` / eligible for spillover). |
 | **3. Teacher Shortage** *(Many classes, few teachers)* | `avgHours > avgCapHours` *(above cap)* | **Cap-Protected + Secondary Spillover:** Runs last (after Healthy/Surplus). Fills primary specialists safely up to `maxTeachingLoadCap`, then spills excess sections onto faculty holding **Secondary Expertise** (`tier >= 1`) with spare capacity before falling back transparently. |
 
-- **Under-Floor Adviser Boost:** Pass 0 Step 4 assigns section Class Advisers (`HGP`/`ARAL`) exclusively from teachers already teaching that section, prioritizing teachers currently `< 15h` classroom load so the `+5.0h` DO 005 credit lifts them cleanly into **Balanced** (`63 Balanced / 1 Underload / 0 Overload / 0 Unassigned` on the DNHS 64-teacher dataset with `0` conflicts).
+- **Under-Floor Adviser Boost & Domain-Peer Rescue:** Pass 0 Step 3b identifies underload elective specialists (e.g., `DEVREAD`) and shares eligible parent-department periods cleanly, while Step 4 assigns section Class Advisers (`HGP`/`ARAL`) from teachers already teaching that section—lifting the 64-teacher DNHS dataset to **`64 Balanced / 0 Underload / 0 Overload / 0 Unassigned`** (`19.3h` average) with `0` conflicts.
 
-### 6-Stage Timetable Pipeline (Passes 0–5)
-1. **Pass 0:** Ratio-Adaptive Cohort Pre-Allocation & Section Class Adviser binding (locking existing cells if triggered via **`Auto-Distribute Unassigned`**).
+### 7-Stage Timetable Pipeline (Passes 0–6) & Fatigue Guards
+1. **Pass 0:** Ratio-Adaptive Cohort Pre-Allocation (bounded by cohort fair-share target and `≤ 3` distinct grade-subject preparations), Step 3b Domain-Peer Rescue, and Class Adviser binding.
 2. **MRV Ordering & Pass 1:** Schedules constrained tracks first (`SP-STEM` → `SPA` → `SPJ` → `Regular`) and locks fixed periods (`Mon P1 HGP`).
-3. **Pass 2 + Break Guard + Breakouts + Recovery:** Latin-square distribution honoring `max 3 consecutive periods/teacher`, `max 5 periods/day`, simultaneous Multi-Teacher SPA breakouts, and unmet-quota recovery.
-4. **Pass 3–5:** Up to 5 **Intra-Day Compaction** passes (closing student idle gaps), up to 3 **Horizontal Continuity Swaps** (same period Mon–Fri), and **Last Available Period** placement.
+3. **Pass 2 + Break Guard + Breakouts + Recovery:** Latin-square distribution enforcing the soft continuous-teaching guard (**`≤ 3` consecutive periods without a vacant period**, **`≤ 5` teaching periods/day**), simultaneous Multi-Teacher SPA breakouts, and Pass 2B/unmet-quota fallback recovery so classes are never dropped.
+4. **Pass 3, 4 & 5.5 (Quality & Continuity Repair):** Iterative **`compactSectionHoles`** passes eliminate mid-day student idle gaps, **`unifySplitSectionTeachers`** guarantees 1 dedicated teacher per subject per section (`0.0%` split teachers), and 6-pass + 3-way cyclic horizontal alignment keeps daily classes at uniform bell periods (`83.3%` horizontal continuity), while protecting `Last Available Period` (`ARAL`) placement rules.
+5. **Pass 6 (Whole-Bundle Load-Evening Sweep):** Rebalances whole section-subject bundles from heavy/overloaded teachers to under-cap peers while preserving Surplus floor consolidation and single-teacher section continuity.
+
+| Protection Layer | Enforced Teaching Faculty Safeguards | Behavior |
+|---|---|---|
+| **Hard Rules** *(Blocked / Flagged as Conflict)* | Full-Time `> 30.0h` / Part-Time `> 20.0h` RA 4670 Overload; Same-Level, Cross-Level (JHS↔SHS) & Breakout Double-Booking; Restricted/Unavailable Periods; Expertise & Grade-Level Fit | Strictly blocked in solver; manual edits exceeding `30h`/`20h` raise explicit **`Workload Overload (RA 4670)`** conflict + dropdown **`Near Limit`** / **`OVERLOAD`** load badges. |
+| **Soft Guards** *(Preferred First, Safe Fallback)* | `≤ 3` straight back-to-back periods (`wouldExceedContinuousTeachingLimit`), `≤ 5` classes in one day, `≤ 3` distinct preparations, whole-section single-teacher continuity | Enforced in normal Pass 2A & Pass 0; gracefully relaxes in Pass 2B recovery / paired blocks only when strictly required to keep a class scheduled. |
+
+- **Load-Aware Live Editing & Auto-Fix:** Grid teacher selectors show live `Xh/Yh` load badges, and **`autoFixEngine.js`** ranks under-cap, lowest-utilization qualified substitute teachers first.
 
 ### Inspector Drawers (`Drafts`, `Conflicts`, `Restrictions`, `Subject Checklist`)
 
@@ -358,10 +374,21 @@ Instead of making administrators guess a school-wide policy dropdown every semes
 @@FIG15@@
 
 - **`Schedule Source:` Selector:** Switch cleanly between **`Published Active`** schedules and **`Saved Draft`** previews (`DRAFT - FOR APPROVAL` watermark automatically stamps drafts so internal prints are never mistaken for final releases).
-- **Viewing Modes:** **`Classroom Programs (Sections)`** (4-tier adviser auto-resolution) vs. **`Teacher Schedules`** (includes **`Find Pinch-Hit for {Teacher} →`** direct handoff).
+- **3-Tab Viewing Switcher:**
+  1. **`Classroom Programs (Sections)`** — DepEd section sheets with 4-tier adviser auto-resolution.
+  2. **`Teacher Schedules`** — Individual teacher weekly timetables (includes **`Find Pinch-Hit for {Teacher} →`** direct handoff).
+  3. **`Teacher Vacant Time`** — All-faculty weekly vacant/prep summary, common LAC/meeting slot matrix, and 3-hr block limit audit.
 - **A4 Landscape Print & PDF Export:**
   - Dual-Time sticky columns (`M, T, W, Th` vs. `F`), gold DepEd banners (`FLAG RAISING CEREMONY`, `RECESS`, `LUNCH BREAK`, `ROOM MAINTENANCE`), JHS/SHS masthead & signatory rosters.
-  - **`Export as PDF`** normalizes each timetable to **1 exact A4 Landscape page** via `html2pdf.js`. *Tip:* Filter by Grade, Section, or Teacher first for fast PDF output; in browser **`Print Schedule`**, enable **Background graphics**.
+  - **`Export as PDF`** normalizes each section/teacher sheet to **1 exact A4 Landscape page** via `html2pdf.js`, while **`Teacher Vacant Time`** automatically paginates cleanly across multi-page A4 landscape sheets without row clipping. *Tip:* In browser **`Print Schedule`**, enable **Background graphics**.
+
+### Teacher Vacant Time Summary Tab (`TeacherVacantTimeTab.js`)
+
+@@FIG19@@
+
+- **4 Summary KPI Cards:** **`Teachers Shown`**, **`Avg Open Vacant / Week`**, **`Within 3-Hr Block Limit`** (measures teachers whose longest back-to-back teaching run—properly **splitting across Lunch Break** after `P4` so morning `P3–P4` + afternoon `P5–P7` never falsely counts as 5 straight hours—stays `≤ 3` periods), and **`Best Common Free Slots`** (one-click chips showing 100% or highest free slots, with a tip to filter by Department to locate mid-day LAC/meeting periods).
+- **Clickable Common Vacant-Slot Finder Matrix (Day × Period):** Displays `X / Y free` counts per active school slot (omitted shortened-day slots like 7-period Friday `P8` cleanly show **`N/A`** and are excluded from vacant totals). Clicking any cell toggles the **Vacant Day + Period** filter for the table below.
+- **Summary Table, Legend & Exports:** Shows each teacher's Department, `Adviser` chip, compact Mon–Fri vacant ranges (e.g., `P3–P6, P8` with hover bell-time tooltips), dashed amber **`P#*`** tags for slots marked unavailable in Faculty Profiles, **Teaching (Periods)**, **Vacant (Periods)**, and **Max Back-to-Back (Excl. Lunch)**. Clicking any teacher's name jumps straight to **`Teacher Schedules`** for that teacher; **`Export Vacant CSV`** downloads an RFC-4180 Excel-safe report.
 
 ---
 
